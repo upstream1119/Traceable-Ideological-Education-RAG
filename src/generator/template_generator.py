@@ -9,6 +9,8 @@ MIN_TEMPLATE_HYBRID_SCORE = 0.2
 MIN_QUERY_OVERLAP_FLOOR = 0.08
 MIN_QUERY_OVERLAP_RATIO = 0.5
 QUERY_NGRAM_SIZES = (2, 3, 4)
+FACET_RELATIVE_OVERLAP = 0.8
+FACET_MIN_OVERLAP = 0.2
 
 
 def _shorten_text(text: str, limit: int = ANSWER_SNIPPET_LIMIT) -> str:
@@ -68,6 +70,37 @@ def _query_overlap_score(query_grams: set[str], hit: dict) -> float:
     return matched / len(query_grams)
 
 
+def _explicit_question_parts(query: str) -> list[str]:
+    if "先后顺序" in query:
+        subjects = query.split("先后顺序", 1)[0].removesuffix("的")
+        parts = re.split(r"[、，,]|以及|和|与|及", subjects)
+    elif "分别" in query:
+        match = re.search(r"从(.+?)[，,]?到([^，,？?]+)", query)
+        parts = list(match.groups()) if match else []
+    else:
+        return []
+    parts = [part.strip() for part in parts]
+    return parts if len(parts) >= 2 and all(len(part) >= 3 for part in parts) else []
+
+
+def _select_by_question_part(
+    parts: list[str], hits: list[dict], max_hits: int
+) -> list[dict]:
+    selected = {}
+    for part in parts:
+        grams = _query_ngrams(part)
+        scores = [_query_overlap_score(grams, {"text": hit.get("text", "")}) for hit in hits]
+        floor = max(FACET_MIN_OVERLAP, max(scores) * FACET_RELATIVE_OVERLAP)
+        # 对正文支持程度接近的候选，沿用检索排名。
+        match = next((hit for hit, score in zip(hits, scores) if score >= floor), None)
+        if match is None:
+            return []
+        selected.setdefault(match["id"], match)
+    if len(selected) > max_hits:
+        return []
+    return list(selected.values())
+
+
 def select_answer_hits(query: str, hybrid_hits: list[dict], max_hits: int) -> list[dict]:
     usable_hits = []
     for hit in hybrid_hits:
@@ -77,6 +110,12 @@ def select_answer_hits(query: str, hybrid_hits: list[dict], max_hits: int) -> li
         usable_hits.append(hit)
     if not usable_hits:
         return []
+
+    parts = _explicit_question_parts(query)
+    if parts:
+        covered_hits = _select_by_question_part(parts, usable_hits, max_hits)
+        if covered_hits:
+            return covered_hits
 
     query_grams = _query_ngrams(query)
     scored_hits = [
@@ -119,7 +158,10 @@ def generate_answer_from_hits(
     生成智能体最小原型：只基于 hybrid_hits 组织回答，不调用外部大模型。
     后续可将函数内部替换为 LLM API，但输入输出契约保持不变。
     """
-    selected_hits = select_answer_hits(query, hybrid_hits, max_hits)
+    return render_answer_from_evidence(query, select_answer_hits(query, hybrid_hits, max_hits))
+
+
+def render_answer_from_evidence(query: str, selected_hits: list[dict]) -> dict:
     if not selected_hits:
         return {
             "answer": NO_EVIDENCE_ANSWER,

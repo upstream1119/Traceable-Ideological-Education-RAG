@@ -1,6 +1,9 @@
 import type { DisplayRoute, FinalDecisionStatus, TargetGrade } from "./contract";
 
 export interface RetrieveRequest {
+  textbook_id?: string;
+  chapter_id?: string;
+  previous_question?: string;
   query: string;
   target_grade?: TargetGrade | null;
 }
@@ -112,6 +115,8 @@ export interface RetrieveResponse {
   project: string;
   query: string;
   query_entities: string[];
+  effective_query?: string;
+  clarification?: string;
   vector_hits: VectorHit[];
   graph_hits: GraphHit[];
   hybrid_hits: HybridHit[];

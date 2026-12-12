@@ -354,6 +354,17 @@ def check_policy_risk(
             "historical_context",
         )
 
+    if "requested_detail_unverified" in (evidence_gaps or []):
+        _add_issue(
+            issues, risk_types, review_items,
+            "requested_detail_unverified",
+            "找到主题相关材料，但引用中缺少可直接核实所问细节的证据。",
+            SEVERITY_MEDIUM,
+            "补充能直接支持该细节的教材来源，或在复核中明确说明证据缺口。",
+            "请核对引文是否支持所问的具体数量、地点或名单。",
+            "evidence_alignment",
+        )
+
     context_terms = _contains_any(answer, HISTORICAL_CONTEXT_TERMS)
     if context_terms:
         _add_issue(

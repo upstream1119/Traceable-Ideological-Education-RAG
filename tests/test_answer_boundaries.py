@@ -70,6 +70,45 @@ def test_redundant_background_support_does_not_reject_a_grounded_definition():
     validate_question_boundaries("长征形成了什么精神？", [answer], SPIRIT_HITS)
 
 
+@pytest.mark.parametrize(("answer", "quote", "reason"), [
+    (
+        "会议还推动加强民族工作。",
+        "遵义会议后，总政治部发布《关于争取少数民族的指示》。",
+        "缺少直接因果依据",
+    ),
+    (
+        "扭转了长征初期濒临失败的局面。",
+        "中央红军摆脱了围追堵截，赢得了战争的主动权。",
+        "程度表述",
+    ),
+    (
+        "会议统一了党和部队思想。",
+        "遵义会议后，传达会议精神、统一党和部队思想是一项紧迫任务。",
+        "行动的主体",
+    ),
+    (
+        "红军在1935年5月巧渡金沙江。",
+        "遵义会议后，中央红军四渡赤水河，巧渡金沙江。",
+        "日期",
+    ),
+])
+def test_local_boundary_blocks_unsupported_causal_or_degree_claim(answer, quote, reason):
+    with pytest.raises(EvidenceAlignmentError, match=reason):
+        validate_question_boundaries("会议有什么意义？", [paragraph(answer, quote)], [{"text": quote}])
+
+
+@pytest.mark.parametrize(("answer", "quote"), [
+    ("遵义会议后，总政治部加强了民族工作。", "遵义会议后，总政治部发布了民族工作指示。"),
+    ("会议推动了改革。", "这次会议推动了改革。"),
+    ("部队曾濒临失败。", "当时部队濒临失败，随后形势转稳。"),
+    ("红军摆脱了被动局面。", "中央红军一改长征以来被动局面，赢得了战争主动权。"),
+    ("会后逐级传达会议精神。", "遵义会议后，各军团逐级向下传达会议精神。"),
+    ("中央红军于1935年 6月与红四方面军会师。", "1935年06月，中央红军与红四方面军会师。"),
+])
+def test_grounded_temporal_causal_and_degree_claims_are_allowed(answer, quote):
+    validate_question_boundaries("事件有什么影响？", [paragraph(answer, quote)], [{"text": quote}])
+
+
 def test_model_approval_cannot_bypass_local_condition_guard(monkeypatch):
     hits = [{**PERMISSION_HITS[0], "id": "permission", "title": "招生", "source": "教材",
              "citation": {"doc": "教材", "section": "招生", "page": 303}, "hybrid_score": 1}]

@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "scope": "固定补充评测集。题干在首次运行前编写。与工程回归集无相同题干，部分共享教材主题和证据。标签基于仓库分块，属待人工复核的最小支持证据集合。",
+  "cases": [
+    {
+      "id": "v1supp_01",
+      "category": "paraphrase",
+      "query": "当年为了鼓舞赴朝部队士气，怎样把表彰战斗功绩纳入日常政治工作？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_006",
+          "anchor": "立功运动要在全军普及和提高"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_02",
+      "category": "paraphrase",
+      "query": "过渡时期那条被简称为一化三改的路线，最初是通过哪份报纸正式向全国公布的？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_007",
+          "anchor": "《人民日报》正式公布"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_03",
+      "category": "paraphrase",
+      "query": "景山学校收到的教育方向题词里，三个‘面向’分别指什么？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_004",
+          "anchor": "教育要面向现代化，面向世界，面向未来"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_04",
+      "category": "paraphrase",
+      "query": "在九十年代的高校课程改革里，马克思主义理论课和思想品德课对学生是必修还是选修？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_008",
+          "anchor": "每个大学生的必修课程"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_05",
+      "category": "paraphrase",
+      "query": "哪个年份开始，全国把每年三月固定下来开展文明礼貌活动？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v4_020",
+          "anchor": "从1982年起，把每年的3月"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_06",
+      "category": "paraphrase",
+      "query": "1952年高校试行政治工作制度时，学生规模和辅导员人数按什么比例配置？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_003",
+          "anchor": "平均每300名学生设政治辅导员1人"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_07",
+      "category": "near_neighbor",
+      "query": "1978年中央工作会议是为哪次全会做准备的？请区分准备会议和全会本身。",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_001",
+          "anchor": "召开党的十一届三中全会的准备工作"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_08",
+      "category": "near_neighbor",
+      "query": "1950年整风学习采取哪些方式？这里问的是1950年，别和延安整风混在一起。",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_009",
+          "anchor": "阅读指定文件，总结工作，分析情况，展开批评与自我批评"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_09",
+      "category": "near_neighbor",
+      "query": "恢复高考的招生会议决定采用什么录取办法？我问的是1977年的招生会议，而不是1978年的高校文科座谈会。",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v4_008",
+          "anchor": "统一考试、择优录取"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_10",
+      "category": "near_neighbor",
+      "query": "1983年把“三热爱”和“五讲四美”合成统一活动的是哪份意见？我问的是统一活动的文件，不是1984年推广三明经验的会议。",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v4_022",
+          "anchor": "《关于1983年继续开展“五讲四美三热爱”活动的意见》"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_11",
+      "category": "near_neighbor",
+      "query": "关于未成年人的全国落实工作会议是在哪一年哪一月开的？这里说的是未成年人，不是大学生。",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_010",
+          "anchor": "同年5月召开了全国加强和改进未成年人思想道德建设工作会议"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_12",
+      "category": "near_neighbor",
+      "query": "1984年首批十二所院校试点增设思想政治教育专业，负责印发意见的是教育部还是联合召开高校思想政治工作会议的四个部门？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_006",
+          "anchor": "教育部关于在十二所院校设置思想政治教育专业的意见"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_13",
+      "category": "multi_evidence",
+      "query": "1978年中央工作会议开了多久？闭幕会上讲话着重论述的是哪两个概念的关系？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_001",
+          "anchor": "历时36天"
+        },
+        {
+          "id": "chunk_sizheng_v5_003",
+          "anchor": "解放思想和实事求是的辩证统一关系"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_14",
+      "category": "multi_evidence",
+      "query": "把1950年整风和1951年党员教育作个对照：前者首先整顿谁的作风，后者先用多长时间普遍进行党员教育？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_009",
+          "anchor": "首先是整顿干部作风"
+        },
+        {
+          "id": "chunk_sizheng_v3_010",
+          "anchor": "先用一年的时间"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_15",
+      "category": "multi_evidence",
+      "query": "美国武装日本遭到多少人投票反对？志愿军用哪份草案把立功运动纳入经常性政治工作？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v3_004",
+          "anchor": "投票反对美国武装日本的人数达3.4亿"
+        },
+        {
+          "id": "chunk_sizheng_v3_006",
+          "anchor": "《中国人民志愿军立功条例》（草案）"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_16",
+      "category": "multi_evidence",
+      "query": "1982年开始的全民文明礼貌月定在几月？到1983年统一推进时，“三热爱”具体是哪三项？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v4_020",
+          "anchor": "把每年的3月确定为"
+        },
+        {
+          "id": "chunk_sizheng_v4_022",
+          "anchor": "热爱祖国、热爱社会主义、热爱党"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_17",
+      "category": "multi_evidence",
+      "query": "1984年的高校思想政治教育专业试点举了哪三所大学？1995年又怎样规定高校“两课”对大学生的课程性质？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_006",
+          "anchor": "南开大学、复旦大学、武汉大学"
+        },
+        {
+          "id": "chunk_sizheng_v5_008",
+          "anchor": "每个大学生的必修课程"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_18",
+      "category": "multi_evidence",
+      "query": "未成年人思想道德建设与大学生思想政治教育的两场全国落实会议，各是在何年何月举行的？",
+      "target_grade": "senior_high",
+      "evidence": [
+        {
+          "id": "chunk_sizheng_v5_010",
+          "anchor": "同年5月召开了全国加强和改进未成年人思想道德建设工作会议"
+        },
+        {
+          "id": "chunk_sizheng_v5_011",
+          "anchor": "2005年1月"
+        }
+      ]
+    },
+    {
+      "id": "v1supp_19",
+      "category": "insufficient",
+      "query": "1977年全国高等学校招生工作会议一共有多少名代表出席？教材是否列了与会人数？",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v4_008 有会议时间地点及招生安排，核查点是与会人数，报考和录取人数不能替代。"
+    },
+    {
+      "id": "v1supp_20",
+      "category": "insufficient",
+      "query": "1978年中央工作会议在北京召开的具体会场叫什么？请给出教材依据。",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v5_001 支持北京市及日期，核查点是会场名称。"
+    },
+    {
+      "id": "v1supp_21",
+      "category": "insufficient",
+      "query": "1952年高校政治辅导员制度刚设立时，全国第一批实际任命了多少名辅导员？",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v3_003 有设置比例，核查点是当时全国实际任命总人数。"
+    },
+    {
+      "id": "v1supp_22",
+      "category": "insufficient",
+      "query": "1984年三明会议上有多少座城市派代表出席？我想核对的是城市数。",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v4_023 有时间地点和会议主题，核查点是参会城市数量。"
+    },
+    {
+      "id": "v1supp_23",
+      "category": "insufficient",
+      "query": "2005年三所干部学院开学时，各自第一期实际招收了多少名学员？",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v5_009 有地点和开学记录，核查点是各学院第一期实际人数。"
+    },
+    {
+      "id": "v1supp_24",
+      "category": "insufficient",
+      "query": "1984年全国高校思想政治工作会议是否公布了参会高校的完整名单？教材能给出哪些校名？",
+      "target_grade": "senior_high",
+      "evidence": [],
+      "evidence_gap": "v5_005 有主办方；v5_006 的试点校名属于另一事项。核查点是会议的参会高校名单。"
+    }
+  ]
+}

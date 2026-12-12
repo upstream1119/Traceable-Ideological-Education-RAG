@@ -1,4 +1,5 @@
-import { AppError } from "../lib/errors";
+import { AppError, isAppError } from "../lib/errors";
+import { readRetrieveStream, type RetrieveStage } from "../lib/retrieveStream";
 import type {
   AgentTraceStep,
   Citation,
@@ -13,6 +14,33 @@ import type { DisplayRoute, FinalDecisionStatus } from "../types/contract";
 
 export interface RetrieveDataSource {
   retrieve(request: RetrieveRequest): Promise<RetrieveResponse>;
+  retrieveStream?(request: RetrieveRequest, options: StreamOptions): Promise<RetrieveResponse>;
+}
+
+interface StreamOptions {
+  signal: AbortSignal;
+  onProgress: (stage: RetrieveStage) => void;
+}
+
+export interface TextbookOption {
+  textbook_id: string;
+  title: string;
+  chapters: { chapter_id: string; title: string }[];
+}
+
+const scopeId = /^[0-9a-f]{64}$/;
+
+export async function fetchTextbooks(signal: AbortSignal): Promise<TextbookOption[]> {
+  const response = await fetch(`${resolveApiBaseUrl()}/textbooks`, { signal });
+  if (!response.ok) throw new Error("教材目录读取失败");
+  const { textbooks } = await response.json();
+  if (!Array.isArray(textbooks) || textbooks.some((book) =>
+    !book || typeof book.textbook_id !== "string" || !scopeId.test(book.textbook_id)
+    || typeof book.title !== "string" || !Array.isArray(book.chapters) || book.chapters.some((chapter: TextbookOption["chapters"][number]) =>
+      !chapter || typeof chapter.chapter_id !== "string" || !scopeId.test(chapter.chapter_id) || typeof chapter.title !== "string"))) {
+    throw new Error("教材目录格式异常");
+  }
+  return textbooks;
 }
 
 const DEFAULT_RETRIEVE_TIMEOUT_MS = 45_000;
@@ -276,9 +304,21 @@ export class ApiRetrieveDataSource implements RetrieveDataSource {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  async retrieve(request: RetrieveRequest): Promise<RetrieveResponse> {
+  retrieve(request: RetrieveRequest): Promise<RetrieveResponse> {
+    return this.request(request);
+  }
+
+  retrieveStream(request: RetrieveRequest, options: StreamOptions): Promise<RetrieveResponse> {
+    return this.request(request, options);
+  }
+
+  private async request(request: RetrieveRequest, stream?: StreamOptions): Promise<RetrieveResponse> {
     const baseUrl = resolveApiBaseUrl(this.baseUrl);
+    const endpoint = stream ? "/retrieve/stream" : "/retrieve";
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (stream?.signal.aborted) abort();
+    stream?.signal.addEventListener("abort", abort, { once: true });
     let timedOut = false;
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
@@ -288,12 +328,15 @@ export class ApiRetrieveDataSource implements RetrieveDataSource {
     try {
       let response: Response;
       try {
-        response = await this.fetchImpl.call(window, `${baseUrl}/retrieve`, {
+        response = await this.fetchImpl.call(window, `${baseUrl}${endpoint}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) },
           body: JSON.stringify({
             query: request.query,
             target_grade: request.target_grade ?? null,
+            textbook_id: request.textbook_id,
+            chapter_id: request.chapter_id,
+            previous_question: request.previous_question,
           }),
           signal: controller.signal,
         });
@@ -302,27 +345,29 @@ export class ApiRetrieveDataSource implements RetrieveDataSource {
           throw new AppError("transport", "request_timeout", "请求 /retrieve 超时。");
         }
 
-        throw new AppError("transport", "network_error", "无法连接 /retrieve。", error);
+        throw new AppError("transport", "network_error", "无法连接问答服务。", error);
       }
 
       if (!response.ok) {
         throw new AppError(
           "transport",
           "http_status",
-          `请求 /retrieve 失败（HTTP ${response.status}）。`,
+          `问答请求失败（HTTP ${response.status}）。`,
           { status: response.status },
         );
       }
 
       let body: string;
       try {
+        if (stream) return await readRetrieveStream(response, stream.onProgress);
         body = await response.text();
       } catch (error: unknown) {
         if (timedOut) {
           throw new AppError("transport", "request_timeout", "请求 /retrieve 超时。");
         }
 
-        throw new AppError("transport", "response_body_error", "无法读取 /retrieve 响应。", error);
+        if (isAppError(error)) throw error;
+        throw new AppError("transport", "response_body_error", "无法读取问答响应。", error);
       }
 
       if (!body.trim()) {
@@ -341,6 +386,7 @@ export class ApiRetrieveDataSource implements RetrieveDataSource {
       }
     } finally {
       window.clearTimeout(timeoutId);
+      stream?.signal.removeEventListener("abort", abort);
     }
   }
 }

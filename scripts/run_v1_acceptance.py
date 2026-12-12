@@ -19,9 +19,11 @@ GRADES = {"primary", "junior_high", "senior_high", "university"}
 
 
 @contextmanager
-def offline_mode():
+def offline_mode(text_backend=""):
+    if text_backend not in {"", "bm25"}:
+        raise ValueError("离线验收仅支持规则文本和 BM25")
     settings = {"DACHUANG_RETRIEVE_MODE": "local", "DACHUANG_GENERATOR_MODE": "template",
-                "DACHUANG_VECTOR_BACKEND": "", "DACHUANG_AUDIT_ENABLED": "0"}
+                "DACHUANG_VECTOR_BACKEND": text_backend, "DACHUANG_AUDIT_ENABLED": "0"}
     previous = {k: os.environ.get(k) for k in settings}
     os.environ.update(settings)
     try:
@@ -116,9 +118,9 @@ def check_case(case, response, corpus):
     }
 
 
-def run_cases(spec, subset="all"):
+def run_cases(spec, subset="all", *, text_backend=""):
     # 只有本进程API处理器调用；不请求外部模型或继承已有服务的配置。
-    with offline_mode():
+    with offline_mode(text_backend):
         from src.api.main import RetrieveRequest, retrieve
         from src.retriever.hybrid_retriever import _load_demo_knowledge_base
         corpus = {c["id"]: c for c in _load_demo_knowledge_base()}
@@ -133,7 +135,7 @@ def run_cases(spec, subset="all"):
                             "elapsed_seconds": round(time.perf_counter() - started, 4),
                             **check_case(case, response, corpus)})
     return {
-        "scope": spec["scope"], "mode": "local_rule/template", "paid_calls": 0,
+        "scope": spec["scope"], "mode": f'local_{text_backend or "rule"}/template', "paid_calls": 0,
         "chunk_count": len(corpus), "cases": results,
         "summary": {
             "case_count": len(results), "passed": sum(r["passed"] for r in results),

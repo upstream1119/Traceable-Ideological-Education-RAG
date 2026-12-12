@@ -89,10 +89,14 @@ def main():
     parser.add_argument("--api-port", type=int, default=8000)
     parser.add_argument("--web-port", type=int, default=5179)
     parser.add_argument("--online", action="store_true", help="每次提交优先通过通义千问生成回答")
+    parser.add_argument("--retrieval-profile", choices=("v1", "rrf", "postgres"), default="v1")
+    parser.add_argument("--bge-index-dir", type=Path)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--duration-seconds", type=float, default=0,
                         help="验收时定时退出；默认0表示运行至Ctrl+C")
     args = parser.parse_args()
+    if args.retrieval_profile == "rrf" and (args.bge_index_dir is None or not args.bge_index_dir.is_dir()):
+        parser.error("rrf 需要 --bge-index-dir 指向本地对照索引目录")
     mode = "local/llm" if args.online else "local/template"
     children, streams = [], []
     run_dir = None
@@ -114,6 +118,10 @@ def main():
                     "DACHUANG_VECTOR_BACKEND": "", "DACHUANG_AUDIT_ENABLED": "0",
                     "VITE_RETRIEVE_MODE": "api", "VITE_API_BASE_URL": "/api",
                     "DACHUANG_API_PROXY_TARGET": api_url})
+        env["DACHUANG_RETRIEVAL_PROFILE"] = args.retrieval_profile
+        env["VITE_TEXTBOOK_FILTERS"] = "1" if args.retrieval_profile == "postgres" else "0"
+        if args.bge_index_dir is not None:
+            env["DACHUANG_BGE_INDEX_DIR"] = str(args.bge_index_dir.resolve())
         for script in ("sync-display-assets.mjs", "verify-display-assets.mjs"):
             with (run_dir / (script + ".log")).open("x", encoding="utf-8") as output:
                 result = subprocess.run([node, str(WEB / "scripts" / script)], cwd=WEB, env=env,
@@ -128,7 +136,8 @@ def main():
                    "api_url": api_url, "web_url": web_url,
                    "configuration": {key: env[key] for key in (
                        "DACHUANG_RETRIEVE_MODE", "DACHUANG_GENERATOR_MODE", "DACHUANG_VECTOR_BACKEND",
-                       "DACHUANG_AUDIT_ENABLED", "VITE_RETRIEVE_MODE", "VITE_API_BASE_URL", "DACHUANG_API_PROXY_TARGET")},
+                       "DACHUANG_AUDIT_ENABLED", "DACHUANG_RETRIEVAL_PROFILE",
+                       "VITE_RETRIEVE_MODE", "VITE_API_BASE_URL", "VITE_TEXTBOOK_FILTERS", "DACHUANG_API_PROXY_TARGET")},
                    "private_env_files_modified": False}
         for command, cwd, log_name in commands:
             stream = (run_dir / log_name).open("x", encoding="utf-8")

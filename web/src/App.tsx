@@ -4,10 +4,13 @@ import { RequestErrorState } from "./components/RequestErrorState";
 import { DecisionGate } from "./components/DecisionGate";
 import { LEARNING_QUESTION } from "./components/LearningFlowView";
 import { stopActiveNarration } from "./lib/narration";
+import type { RetrieveStage } from "./lib/retrieveStream";
 import {
   MockRetrieveDataSource,
+  fetchTextbooks,
   type MockScenarioId,
   type RetrieveDataSource,
+  type TextbookOption,
 } from "./data/retrieveDataSource";
 import { AppError, isAppError } from "./lib/errors";
 import { validateRetrieveResponse } from "./lib/responseBoundary";
@@ -25,7 +28,7 @@ const mockScenarios: { id: MockScenarioId; label: string }[] = [
 
 type RuntimeState =
   | { kind: "idle" }
-  | { kind: "loading" }
+  | { kind: "loading"; stage?: RetrieveStage }
   | { kind: "success"; response: RetrieveResponse }
   | { kind: "contract_error"; error: AppError }
   | { kind: "transport_error"; error: AppError };
@@ -42,6 +45,12 @@ interface AppProps {
 const defaultDataSourceFactory = (scenarioId: MockScenarioId) =>
   new MockRetrieveDataSource(scenarioId);
 
+const stageLabels: Record<RetrieveStage, string> = {
+  retrieval: "正在检索证据",
+  generation: "正在生成回答",
+  review: "正在复核回答与引用",
+};
+
 export default function App({
   dataSourceFactory = defaultDataSourceFactory,
 }: AppProps) {
@@ -52,6 +61,39 @@ export default function App({
   const [submittedQuery, setSubmittedQuery] =
     useState<SubmittedQuery | null>(null);
   const [runtimeState, setRuntimeState] = useState<RuntimeState>({ kind: "idle" });
+  const [contextQuestion, setContextQuestion] = useState("");
+  const apiMode = import.meta.env.VITE_RETRIEVE_MODE === "api";
+  const textbookFilters = apiMode && import.meta.env.VITE_TEXTBOOK_FILTERS === "1";
+  const [textbooks, setTextbooks] = useState<TextbookOption[] | null>(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [textbookId, setTextbookId] = useState("");
+  const [chapterId, setChapterId] = useState("");
+  const selectedTextbook = textbooks?.find((book) => book.textbook_id === textbookId);
+
+  useEffect(() => {
+    if (!textbookFilters) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      setCatalogFailed(true);
+      controller.abort();
+    }, 15_000);
+    fetchTextbooks(controller.signal)
+      .then((catalog) => { if (!controller.signal.aborted) setTextbooks(catalog); })
+      .catch(() => { if (!controller.signal.aborted) setCatalogFailed(true); })
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [textbookFilters, catalogAttempt]);
+
+  function clearScopedResult() {
+    stopActiveNarration();
+    setSubmittedQuery(null);
+    setRuntimeState({ kind: "idle" });
+    setContextQuestion("");
+  }
 
   useEffect(() => {
     if (!submittedQuery) {
@@ -59,11 +101,17 @@ export default function App({
     }
 
     let active = true;
+    const controller = new AbortController();
     const dataSource = dataSourceFactory(submittedQuery.scenarioId);
 
     setRuntimeState({ kind: "loading" });
-    dataSource
-      .retrieve(submittedQuery.request)
+    const request = dataSource.retrieveStream
+      ? dataSource.retrieveStream(submittedQuery.request, {
+          signal: controller.signal,
+          onProgress: (stage) => { if (active) setRuntimeState({ kind: "loading", stage }); },
+        })
+      : dataSource.retrieve(submittedQuery.request);
+    request
       .then((response) => {
         if (!active) {
           return;
@@ -71,7 +119,11 @@ export default function App({
 
         const boundaryResult = validateRetrieveResponse(response);
         if (boundaryResult.ok) {
-          setRuntimeState({ kind: "success", response: boundaryResult.data });
+          const result = boundaryResult.data;
+          if (apiMode && !result.clarification && !result.effective_query) {
+            setContextQuestion(submittedQuery.request.query.slice(0, 4096));
+          }
+          setRuntimeState({ kind: "success", response: result });
           return;
         }
 
@@ -92,19 +144,26 @@ export default function App({
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [dataSourceFactory, submittedQuery]);
+  }, [apiMode, dataSourceFactory, submittedQuery]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = queryDraft.trim();
-    if (!query) {
+    if (!query || (textbookFilters && textbooks === null)) {
       return;
     }
 
     stopActiveNarration();
     setSubmittedQuery({
-      request: { query, target_grade: targetGrade },
+      request: {
+        query,
+        target_grade: targetGrade,
+        ...(selectedTextbook && { textbook_id: selectedTextbook.textbook_id }),
+        ...(chapterId && { chapter_id: chapterId }),
+        ...(apiMode && contextQuestion && { previous_question: contextQuestion }),
+      },
       scenarioId,
     });
   }
@@ -134,7 +193,7 @@ export default function App({
           <p className="section-label">当前演示查询</p>
           <h2>从可信回答开始探索一段思政历史</h2>
         </div>
-        {import.meta.env.VITE_RETRIEVE_MODE !== "api" && <label htmlFor="mock-scenario">
+        {!apiMode && <label htmlFor="mock-scenario">
           演示场景
           <select
             id="mock-scenario"
@@ -179,9 +238,46 @@ export default function App({
             ))}
           </select>
         </label>
-        <button type="submit" disabled={!queryDraft.trim()}>
+        {textbookFilters && <>
+          <label htmlFor="textbook">教材
+            <select id="textbook" value={textbookId} disabled={!textbooks}
+              onChange={(event) => {
+                clearScopedResult();
+                setTextbookId(event.target.value);
+                setChapterId("");
+              }}>
+              <option value="">全部教材</option>
+              {textbooks?.map((book) => <option key={book.textbook_id} value={book.textbook_id}>{book.title}</option>)}
+            </select>
+          </label>
+          <label htmlFor="chapter">章节
+            <select id="chapter" value={chapterId} disabled={!selectedTextbook?.chapters.length}
+              onChange={(event) => { clearScopedResult(); setChapterId(event.target.value); }}>
+              <option value="">全部章节</option>
+              {selectedTextbook?.chapters.map((chapter) =>
+                <option key={chapter.chapter_id} value={chapter.chapter_id}>{chapter.title}</option>)}
+            </select>
+          </label>
+          {!textbooks && <div role="status">
+            {catalogFailed ? <>
+              <p>暂时无法读取教材目录。</p>
+              <button type="button" onClick={() => {
+                setCatalogFailed(false);
+                setCatalogAttempt((attempt) => attempt + 1);
+              }}>重试读取目录</button>
+            </> : <p>正在读取教材目录……</p>}
+          </div>}
+        </>}
+        <button type="submit" disabled={!queryDraft.trim() || (textbookFilters && !textbooks)}>
           提交查询
         </button>
+        {apiMode && (contextQuestion || submittedQuery) && <div>
+          {contextQuestion && <p>当前会话主题问题：{contextQuestion}</p>}
+          <button type="button" onClick={() => {
+            clearScopedResult();
+            setQueryDraft("");
+          }}>新建会话</button>
+        </div>}
       </form>
 
       <div className="example-queries" aria-label="示例问题">
@@ -199,9 +295,16 @@ export default function App({
         </div>
       </details>
 
-      {runtimeState.kind === "loading" ? <p role="status">正在检索证据，请稍候……</p> : null}
+      {runtimeState.kind === "loading" ? <p role="status">
+        {runtimeState.stage ? stageLabels[runtimeState.stage] : "正在连接问答服务"}……
+      </p> : null}
       {runtimeState.kind === "success" ? (
-        <DecisionGate response={runtimeState.response} />
+        runtimeState.response.clarification ? (
+          <p role="status">{runtimeState.response.clarification}</p>
+        ) : <>
+          {runtimeState.response.effective_query && <p>本次按「{runtimeState.response.effective_query}」检索。</p>}
+          <DecisionGate response={runtimeState.response} />
+        </>
       ) : null}
       {runtimeState.kind === "contract_error" ? (
         <><ContractErrorState error={runtimeState.error} /><button type="button" onClick={retrySubmittedQuery}>重试上次查询</button></>

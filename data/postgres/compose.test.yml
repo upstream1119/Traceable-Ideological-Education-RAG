@@ -1,0 +1,16 @@
+name: zhizheng-pg-lab
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.2-pg17
+    environment:
+      POSTGRES_DB: zhizheng_textbook_test
+      POSTGRES_PASSWORD: ${ZHIZHENG_PG_LAB_PASSWORD:?Set a local practice password}
+    volumes:
+      - textbook_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "zhizheng_textbook_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  textbook_test_data:
