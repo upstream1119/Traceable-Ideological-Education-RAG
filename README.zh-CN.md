@@ -6,7 +6,7 @@
 
 [English README](./README.md)
 
-本地一体启动：使用现有环境运行python -B scripts/run_local.py；配置、健康检查和恢复操作见[本地运行说明](docs/local_runtime.md)。启动器固定local/template，不自动安装依赖或调用付费模型。
+本地一体启动：使用现有环境运行 `python -B scripts/run_local.py`，默认使用模板。加 `--ollama` 使用本机千问，在线千问需显式选择 `--online`。配置、健康检查和恢复操作见[本地运行说明](docs/local_runtime.md)。
 
 面向思政教育的可溯源 KG-RAG 系统，关注 Citation 溯源、多智能体审查、政治安全审查和跨模态学习交互。
 

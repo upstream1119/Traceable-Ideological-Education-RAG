@@ -176,6 +176,39 @@ def _permission_conditions(catalog: dict) -> list[dict]:
     return conditions
 
 
+def validate_meeting_date(query: str, paragraphs: list[dict]) -> None:
+    """会议日期必须见于直接记载该会议召开的引文，排除传达会议精神等后续活动。"""
+    match = re.search(r"([\u4e00-\u9fff]{2,12}会议)(?:是)?[于在]?(?:什么时候|何时|哪年|哪一天|几月|哪月)", query)
+    if not match:
+        return
+    meeting = re.escape(match.group(1).removeprefix("请问"))
+    event = re.compile(rf"(?:召开|举行|开幕)(?:了)?(?:[^，。；]{{0,15}}){meeting}(?!精神|决议|决定)"
+                       rf"|{meeting}[^，。；]{{0,24}}?(?:召开|举行|开幕)(?!后)"
+                       rf"|(?:召开|举行)[^。；]{{1,28}}即{meeting}")
+    dates = re.compile(r"\d{2,4}年|\d{1,2}月|\d{1,2}日")
+    def supports_date(quote, parts):
+        for occurrence in event.finditer(quote):
+            # 一句中可能先写抵达日期，再写开会日期，取开会前最近的日或日期区间。
+            context = quote[:occurrence.end()]
+            days = re.findall(r"\d{1,2}日(?:至\d{1,2}日)?", context)
+            if days and not set(re.findall(r"\d+日", "".join(parts))) <= set(dates.findall(days[-1])):
+                continue
+            if set(parts) <= set(dates.findall(context)):
+                return True
+        return False
+
+    found = False
+    for paragraph in paragraphs:
+        parts = dates.findall(paragraph["text"])
+        if not parts:
+            continue
+        if not any(supports_date(s["quote"], parts) for s in paragraph["supports"]):
+            raise EvidenceAlignmentError("引文未直接对应所问会议的召开时间。")
+        found = True
+    if not found:
+        raise EvidenceAlignmentError("回答缺少可核对的会议日期。")
+
+
 def validate_question_boundaries(query: str, paragraphs: list[dict], hits: list[dict]) -> None:
     """已知证据边界的保守校验，不替代完整语义或人工审查。"""
     definitions = _definition_catalog(query, hits)

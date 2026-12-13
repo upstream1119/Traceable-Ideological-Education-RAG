@@ -1,3 +1,5 @@
+import http.client
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,8 +162,87 @@ class QwenLLMProvider(OpenAICompatibleLLMProvider):
     base_url = QWEN_BASE_URL
 
 
+OLLAMA_MODELS = ("qwen3:4b-instruct-2507-q4_K_M", "qwen3.5:4b")
+
+
+def _object_schema(**fields):
+    return {"type": "object", "properties": fields, "required": list(fields),
+            "additionalProperties": False}
+
+
+def answer_schema(selection, quote_ids):
+    quote = {"type": "string"}
+    if quote_ids:
+        quote["enum"] = list(quote_ids)
+    if selection:
+        return _object_schema(quote_ids={"type": "array", "items": quote, "maxItems": 4})
+    support = _object_schema(quote_id=quote)
+    paragraph = _object_schema(text={"type": "string"}, supports={"type": "array", "items": support})
+    return _object_schema(paragraphs={"type": "array", "items": paragraph, "maxItems": 4})
+
+
+def review_schema(graded, count):
+    flag = {"type": "boolean"}
+    fields = {"paragraph": {"type": "integer"}, "supported": flag}
+    if graded:
+        for key in ("subject_consistent", "sequence_consistent", "causality_supported",
+                    "language_appropriate", "depth_appropriate", "coherent"):
+            fields[key] = flag
+    check = _object_schema(**fields, reason={"type": "string"})
+    return _object_schema(answers_question=flag, checks={"type": "array", "items": check,
+                                                        "minItems": count, "maxItems": count})
+
+
+class OllamaProvider:
+    """仅使用本机独立 Ollama，不读取云端密钥或代理。"""
+
+    timeout_seconds = 18
+    response_format = "json"
+    system_prompt = ""
+
+    def __init__(self):
+        self.model = os.getenv("DACHUANG_OLLAMA_MODEL", OLLAMA_MODELS[0])
+        self.name = "ollama:" + self.model
+
+    def generate(self, prompt: str) -> LLMGenerationResult:
+        if self.model not in OLLAMA_MODELS:
+            return LLMGenerationResult("", "ollama", "invalid_model")
+        messages = [{"role": "user", "content": prompt}]
+        if self.system_prompt:
+            messages.insert(0, {"role": "system", "content": self.system_prompt})
+        payload = dict(model=self.model, messages=messages, stream=False, format=self.response_format,
+                       options=dict(num_ctx=8192, temperature=0, num_predict=900), keep_alive="2m")
+        if self.model == "qwen3.5:4b":
+            payload["think"] = False
+        conn = http.client.HTTPConnection("127.0.0.1", 11435, timeout=self.timeout_seconds)
+        try:
+            conn.request("POST", "/api/chat", json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                         {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                return LLMGenerationResult("", self.name, f"http_{response.status}")
+            data = json.loads(response.read())
+            if data.get("done_reason") == "length":
+                return LLMGenerationResult("", self.name, "truncated_response")
+            content = data["message"]["content"]
+            if data.get("done") is not True or not isinstance(content, str) or not content.strip():
+                return LLMGenerationResult("", self.name, "empty_response")
+            return LLMGenerationResult(content.strip(), self.name, "success")
+        except TimeoutError:
+            status = "timeout"
+        except (OSError, http.client.HTTPException):
+            status = "connection_error"
+        except (ValueError, KeyError, TypeError, AttributeError):
+            status = "invalid_response"
+        finally:
+            conn.close()
+        return LLMGenerationResult("", self.name, status)
+
+
 def get_llm_provider(provider_name: str):
     provider_name = (provider_name or "").strip().lower()
+    if provider_name == "ollama":
+        return OllamaProvider()
     if provider_name in {"zhipu", "glm", "glm-4.5-air"}:
         return ZhipuLLMProvider()
     if provider_name in {"deepseek", "deepseek-chat", "deepseek-v4-flash"}:

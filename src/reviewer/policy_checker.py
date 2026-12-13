@@ -354,6 +354,17 @@ def check_policy_risk(
             "historical_context",
         )
 
+    if "local_generation_unverified" in (evidence_gaps or []):
+        _add_issue(
+            issues, risk_types, review_items,
+            "local_generation_unverified",
+            "本地模型未生成通过复核的回答。",
+            SEVERITY_MEDIUM,
+            "请查看教材原文或重新提问。",
+            "请核对本地模型运行状态和证据覆盖情况。",
+            "evidence_alignment",
+        )
+
     if "requested_detail_unverified" in (evidence_gaps or []):
         _add_issue(
             issues, risk_types, review_items,

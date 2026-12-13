@@ -1,10 +1,41 @@
-# 本地启动与异常恢复（2026-11-02）
+# 本地启动与异常恢复
 
 > 合入状态：本文涉及的整合功能已通过[PR #51](https://github.com/upstream1119/Traceable-Ideological-Education-RAG/pull/51)进入主线（功能合并提交0d7a2e3）。下文保留各阶段当时的“未提交/未合并”和待办记录，不作为当前Git状态；功能合并不代表真实LLM、来源/坐标、整段音频或生产部署已经验收。当前代码版本以Git为准。
 
-> 本轮整合已做独立前后端审查并修复两项问题，最新验证为后端283通过/5来源跳过、前端233项及构建通过；见[整合审查](v1_integration_review.md)。下文保留启动阶段实跑记录。
+> 2026-11-02 的前后端整合结果见[整合审查](v1_integration_review.md)。下文保留启动阶段实跑记录。
 
-本入口使用现有Python环境、Node和web/node_modules，不安装依赖，不改私有.env.local，不调用付费provider，不代表生产部署或V1.0正式冻结。
+本入口使用现有 Python 环境、Node 和 web/node_modules，不安装依赖，不改私有 .env.local。默认模板与本地 Ollama 模式均不调用付费服务。
+
+## 本地千问
+
+先确认本机独立 Ollama 服务监听 127.0.0.1:11435，且已下载对应模型。可通过 `Invoke-RestMethod http://127.0.0.1:11435/api/tags` 查看模型。以下命令任选一条，切换前按 Ctrl+C 停止上一次启动器。
+
+```powershell
+python -B scripts/run_local.py --ollama
+python -B scripts/run_local.py --ollama qwen3.5:4b
+```
+
+第一条默认使用 `qwen3:4b-instruct-2507-q4_K_M`。两条命令默认使用 V1 检索。要使用双教材过滤，请先启动已导入教材的 PostgreSQL 和本地 BGE 编码服务（18196），再追加 `--retrieval-profile postgres`。
+
+本机模型同时负责回答和证据复核，按阶段约束 JSON 输出。若生成或复核失败，前端不显示正式回答。检查返回的 generator_provider、provider_status、used_fallback 和 final_decision 即可区分模型调用与最终放行。在线千问使用单独的 `--online`，可能消耗额度，与 `--ollama` 互斥。
+
+### 智证 3.0 微调前代码基线（2026-12-13）
+
+本地 Git 标签为 `v3.0.0-pre-sft`，基于 2.0 提交 `00ef8c4`。未加载项目训练的适配器。复现双教材配置时请显式指定检索模式。
+
+```powershell
+python -B scripts/run_local.py --retrieval-profile postgres --ollama qwen3:4b-instruct-2507-q4_K_M
+```
+
+| 项目 | 对照条件 |
+| --- | --- |
+| 推理服务 | Ollama 0.40.22，127.0.0.1:11435，使用本机 /api/chat |
+| Qwen3 模型清单 SHA-256 | `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0` |
+| 推理参数 | temperature=0，num_ctx=8192，num_predict=900，单次请求超时设置 18 秒，未指定随机种子 |
+| 生成与复核 | 同一模型分两阶段处理，保留选句与改写分支。模型按 JSON 结构返回，网页 SSE 推送阶段进度 |
+| 12 月 12 日初测数据 | 2 本教材、12 章、317 个片段，BGE small zh v1.5 快照 `7999e1d3359715c523056ef9478215996d62a620` |
+
+标签仅固定代码和文档。模型权重、教材数据库、私有配置和逐题日志单独保管。此前 8 个请求用于调试。正式评测须另存题集版本、教材快照、候选证据与逐题结果，区分模型回答、模板回退和审核放行。
 
 ## 一条命令启动
 
@@ -23,7 +54,7 @@
 & D:/anaconda/envs/dachuang_2026/python.exe -B scripts/run_local.py --api-port 18080 --web-port 15179
 ```
 
-启动器显式固定local规则检索、template摘要、API数据源和同源代理，禁用FAISS与运行审计。它不会继承父环境中的LLM/FAISS开关触发收费调用，也不会自动读取/覆盖密钥文件。真实模型发布配置需另行授权验收，不通过修改此启动器偷偷启用。
+无参数时启动器使用本地规则检索、模板摘要、API 数据源和同源代理，禁用 FAISS 与运行审计。它不会继承父环境中的 LLM 开关触发收费调用。
 
 ## 启动与退出行为
 

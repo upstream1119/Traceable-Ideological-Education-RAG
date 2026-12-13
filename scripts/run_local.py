@@ -1,4 +1,4 @@
-"""智证思政本地规则/template启动器；复用已有环境，不安装依赖或覆盖私有配置。"""
+"""智证思政启动器，支持模板、本地 Ollama 和在线千问。"""
 import argparse
 from datetime import datetime, timezone
 import importlib.util
@@ -88,7 +88,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=8000)
     parser.add_argument("--web-port", type=int, default=5179)
-    parser.add_argument("--online", action="store_true", help="每次提交优先通过通义千问生成回答")
+    generation = parser.add_mutually_exclusive_group()
+    generation.add_argument("--online", action="store_true", help="每次提交优先通过通义千问生成回答")
+    generation.add_argument("--ollama", nargs="?", const="qwen3:4b-instruct-2507-q4_K_M",
+                            choices=("qwen3.5:4b", "qwen3:4b-instruct-2507-q4_K_M"),
+                            help="通过本机 11435 端口运行千问")
     parser.add_argument("--retrieval-profile", choices=("v1", "rrf", "postgres"), default="v1")
     parser.add_argument("--bge-index-dir", type=Path)
     parser.add_argument("--check-only", action="store_true")
@@ -97,7 +101,7 @@ def main():
     args = parser.parse_args()
     if args.retrieval_profile == "rrf" and (args.bge_index_dir is None or not args.bge_index_dir.is_dir()):
         parser.error("rrf 需要 --bge-index-dir 指向本地对照索引目录")
-    mode = "local/llm" if args.online else "local/template"
+    mode = "local/llm" if args.online or args.ollama else "local/template"
     children, streams = [], []
     run_dir = None
     try:
@@ -113,12 +117,15 @@ def main():
         run_dir.mkdir(parents=True, exist_ok=False)
         env = dict(os.environ)
         env.update({"PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1",
-                    "DACHUANG_RETRIEVE_MODE": "local", "DACHUANG_GENERATOR_MODE": "llm" if args.online else "template",
+                    "DACHUANG_RETRIEVE_MODE": "local", "DACHUANG_GENERATOR_MODE": mode.split("/")[1],
                     "DACHUANG_LLM_PROVIDER": "qwen" if args.online else "stub",
                     "DACHUANG_VECTOR_BACKEND": "", "DACHUANG_AUDIT_ENABLED": "0",
                     "VITE_RETRIEVE_MODE": "api", "VITE_API_BASE_URL": "/api",
                     "DACHUANG_API_PROXY_TARGET": api_url})
         env["DACHUANG_RETRIEVAL_PROFILE"] = args.retrieval_profile
+        if args.ollama:
+            env.update(DACHUANG_LLM_PROVIDER="ollama", DACHUANG_OLLAMA_MODEL=args.ollama)
+            print(f"本机 Ollama 127.0.0.1:11435 / {args.ollama}", flush=True)
         env["VITE_TEXTBOOK_FILTERS"] = "1" if args.retrieval_profile == "postgres" else "0"
         if args.bge_index_dir is not None:
             env["DACHUANG_BGE_INDEX_DIR"] = str(args.bge_index_dir.resolve())
@@ -139,6 +146,8 @@ def main():
                        "DACHUANG_AUDIT_ENABLED", "DACHUANG_RETRIEVAL_PROFILE",
                        "VITE_RETRIEVE_MODE", "VITE_API_BASE_URL", "VITE_TEXTBOOK_FILTERS", "DACHUANG_API_PROXY_TARGET")},
                    "private_env_files_modified": False}
+        if args.ollama:
+            runtime["configuration"].update(DACHUANG_LLM_PROVIDER="ollama", DACHUANG_OLLAMA_MODEL=args.ollama)
         for command, cwd, log_name in commands:
             stream = (run_dir / log_name).open("x", encoding="utf-8")
             streams.append(stream)
