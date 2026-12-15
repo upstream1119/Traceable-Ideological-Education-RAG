@@ -111,3 +111,30 @@ def test_stream_distinguishes_online_timeout_from_generated_answer(monkeypatch):
     assert result["provider_status"] == "provider_timeout"
     assert result["used_fallback"] is True
     assert result["failure_stage"] == "generation"
+
+
+@pytest.mark.parametrize("decision", [None, {}, {"status": "approved", "can_output": 1, "review_required": False},
+                                      {"status": "needs_review", "can_output": False, "review_required": True}])
+def test_both_transports_withhold_draft(monkeypatch, decision):
+    monkeypatch.setattr(api, "run_retrieve", lambda *args, **kwargs: {"answer": "DRAFT", "final_decision": decision})
+    payload = api.RetrieveRequest(query="question")
+    assert api.retrieve(payload)["answer"] == ""
+
+    async def collect():
+        response = await api.retrieve_stream(payload)
+        return [frame async for frame in response.body_iterator]
+
+    frames = asyncio.run(collect())
+    assert frames[-1].startswith("event: result") and "DRAFT" not in "".join(frames)
+
+
+def test_local_budget_checked_before_inference():
+    from src.generator.llm_provider import OllamaProvider
+    assert OllamaProvider().generate("x" * 8192).status == "context_budget_exceeded"
+
+
+def test_local_evidence_preserves_complete_ranked_prefix():
+    first = {"id": "a", "text": "first"}
+    second = {"id": "b", "text": "中" * 2000}
+    assert evidence_generator.fit_local_evidence("q", [first, first, second]) == [first]
+    assert evidence_generator.fit_local_evidence("q", [second]) == [second]

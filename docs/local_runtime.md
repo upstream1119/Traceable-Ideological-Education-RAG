@@ -1,5 +1,23 @@
 # 本地启动与异常恢复
 
+## 本机双教材与千问
+
+在已有环境中启动 Docker Desktop，再从仓库根目录执行
+
+```powershell
+conda activate dachuang_2026
+python scripts/run_local.py --profile local
+```
+
+- 日常使用复用 `zhizheng-pg-lab-postgres-1`。启动器可以启动已停止的该容器，不创建第二个实例。已有数据库应使用 `data/postgres/compose.test.yml` 和 `compose.local.yml` 叠加配置，将 5432 映射至本机 127.0.0.1:15432。连接池最多 4 条连接，密码由环境变量 ZHIZHENG_PG_LAB_PASSWORD 或 outputs/postgres/lab-password.env 提供。保留原命名卷，迁移前先备份。
+- 本机需已有 BGE 编码环境、模型目录、Ollama 程序及权重。换机时检查 ZHIZHENG_BGE_PYTHON、ZHIZHENG_BGE_PATH、ZHIZHENG_OLLAMA、ZHIZHENG_MODELS。默认端口依次为编码 18196、模型 11435、后端 8000、网页 5179。
+- 等待模型预热和 ready 成功再打开网页。/health 检查进程，/ready 检查教材检索、编码与模型清单。模型预热最多等待 120 秒，本地生成和复核各限 60 秒，页面共等 135 秒。在线模式仍分别为 18 秒与 45 秒。
+- 只有通过复核的回答可以输出和复制。取消请求会停止网页等待，在下一次进度回调中止后续流程，已进入的推理可能继续运行。反馈含问题、引用编号和原因，仅保存在当前标签页的 sessionStorage，最多 50 条。最近五次问答在页面内存中，点选可回看，切换教材、章节或新建会话后清空。追问只传明确主题，遇到歧义请写出名称。
+- 需要诊断时追加 `--trace`。追踪可能包含问题、模型草稿及教材内容，仅留本机。模型报告实际用量时记录 Token 数。8192 上下文中为输出保留 900，输入按 UTF-8 字节保守估算，优先保留完整高排名证据，过长时提示复核。
+- Ctrl+C 退出本次启动的服务。数据库独立保留，可用 `docker stop zhizheng-pg-lab-postgres-1` 停止。只有独立空库验收才使用 `scripts/verify_v2_delivery.py --isolated`，结束时移除该次容器，保留数据卷。
+
+## 早期配置与历史验收
+
 > 合入状态：本文涉及的整合功能已通过[PR #51](https://github.com/upstream1119/Traceable-Ideological-Education-RAG/pull/51)进入主线（功能合并提交0d7a2e3）。下文保留各阶段当时的“未提交/未合并”和待办记录，不作为当前Git状态；功能合并不代表真实LLM、来源/坐标、整段音频或生产部署已经验收。当前代码版本以Git为准。
 
 > 2026-11-02 的前后端整合结果见[整合审查](v1_integration_review.md)。下文保留启动阶段实跑记录。

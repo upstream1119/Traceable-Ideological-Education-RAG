@@ -17,7 +17,7 @@ describe("PresentationRouter", () => {
     );
 
     expect(screen.getByLabelText("EvidenceCardsView")).toBeInTheDocument();
-    expect(screen.getByText("共享证据层")).toBeInTheDocument();
+    expect(screen.getByText("教材出处")).toBeInTheDocument();
   });
 
   it("routes timeline_map to TimelineMapView", () => {
@@ -31,7 +31,7 @@ describe("PresentationRouter", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("landmark_1921_jiaxing_nanhu_001")).toBeInTheDocument();
     expect(screen.getAllByText(/页码待复核/).length).toBeGreaterThan(0);
-    expect(screen.getByText("共享证据层")).toBeInTheDocument();
+    expect(screen.getByText("教材出处")).toBeInTheDocument();
   });
 
   it("routes digital_human to DigitalHumanView", () => {
@@ -43,7 +43,7 @@ describe("PresentationRouter", () => {
 
     expect(screen.getByLabelText("DigitalHumanView")).toBeInTheDocument();
     expect(screen.getByText("张闻天")).toBeInTheDocument();
-    expect(screen.getByText("共享证据层")).toBeInTheDocument();
+    expect(screen.getByText("教材出处")).toBeInTheDocument();
   });
 
   it("keeps character_narrative + evidence_cards in EvidenceCardsView", () => {

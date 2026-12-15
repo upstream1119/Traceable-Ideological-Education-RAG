@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import re
+from threading import Lock
 
 from src.utils.runtime_audit import record_corpus_version
 from src.vector.local_bge import encode_local_bge
@@ -50,7 +52,50 @@ def run_textbook_psql(sql, *, database=None, timeout=15, **parameters):
         raise TextbookStoreUnavailable("PostgreSQL 教材库无法读取") from exc
 
 
+_pool = None
+_pool_lock = Lock()
+
+
+def connection_pool():
+    global _pool
+    from psycopg_pool import ConnectionPool
+    with _pool_lock:
+        if _pool is None:
+            password = os.getenv("ZHIZHENG_PG_LAB_PASSWORD")
+            if not password:
+                config = (ROOT / "outputs/postgres/lab-password.env").read_text(encoding="utf-8-sig")
+                password = next((v for k, _, v in (line.partition("=") for line in config.splitlines())
+                                 if k == "ZHIZHENG_PG_LAB_PASSWORD"), None)
+            if not password:
+                raise TextbookStoreUnavailable("缺少教材库连接配置")
+            _pool = ConnectionPool(kwargs=dict(host="127.0.0.1", port=15432, user="postgres",
+                password=password, dbname=os.getenv("DACHUANG_PG_DATABASE") or "zhizheng_textbook_test",
+                connect_timeout=4, options="-c statement_timeout=10000 -c default_transaction_read_only=on"),
+                min_size=0, max_size=4, timeout=6, check=ConnectionPool.check_connection)
+    return _pool
+
+
+def close_pool():
+    global _pool
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+
+
+def _direct_read(sql, parameters):
+    # Only translate named psql placeholders in internal SQL. Values stay bound.
+    statement = re.sub(r":'([a-z_]+)'", lambda m: "%(" + m[1] + ")s", sql)
+    try:
+        with connection_pool().connection() as conn:
+            return conn.execute(statement, parameters).fetchone()[0]
+    except Exception as exc:
+        raise TextbookStoreUnavailable("教材库直连失败，请检查端口、配置及数据库状态") from exc
+
+
 def _read_json(sql, **parameters):
+    if os.getenv("DACHUANG_PG_TRANSPORT") == "pool":
+        return _direct_read(sql, parameters)
     try:
         return json.loads(run_textbook_psql(sql, **parameters))
     except ValueError as exc:

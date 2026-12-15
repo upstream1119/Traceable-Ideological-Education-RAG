@@ -13,7 +13,8 @@ it("opens the cited original by ID and clears expansion for another question", (
   response.source_check.issues = ["页码仍需人工复核。"];
   const { rerender } = render(<EvidenceCardsView response={response} />);
   const disclosure = screen.getByText(/核查依据 · 本次引用/).closest("details")!;
-  expect(disclosure).not.toHaveAttribute("open");
+  expect(disclosure).toHaveAttribute("open");
+  disclosure.removeAttribute("open");
   expect(screen.getByText("页码仍需人工复核。")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "[1] 查看依据" }));
   expect(disclosure).toHaveAttribute("open");
@@ -23,5 +24,5 @@ it("opens the cited original by ID and clears expansion for another question", (
   expect(original.textContent).not.toContain("无关原文。");
   expect(document.activeElement).toHaveAttribute("data-evidence-id", cited.id);
   rerender(<EvidenceCardsView response={{ ...response, query: "新问题" }} />);
-  expect(screen.getByText(/核查依据 · 本次引用/).closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByText("查看原文").closest("details")).not.toHaveAttribute("open");
 });

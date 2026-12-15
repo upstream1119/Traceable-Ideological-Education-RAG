@@ -129,7 +129,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--api-port", type=int, default=18337)
     parser.add_argument("--web-port", type=int, default=18338)
+    parser.add_argument("--isolated", action="store_true", help="显式运行独立空库验收，结束后移除临时容器")
     args = parser.parse_args()
+    if not args.isolated:
+        parser.error("空库验收须显式指定 --isolated，日常检查请用 /ready")
+    os.environ.pop("DACHUANG_PG_TRANSPORT", None)
     if args.api_port == args.web_port or 18196 in (args.api_port, args.web_port):
         parser.error("API、网页和编码器端口必须不同")
     for port in (18196, args.api_port, args.web_port):
@@ -205,7 +209,7 @@ def main():
             checks["application_restart"] = verify_query(base, new, chapter, TOPIC)
             assert checks["application_restart"] == checks["first_query"]
     finally:
-        stopped = subprocess.run([*compose, "stop", "postgres"], cwd=ROOT, env=env, check=False, timeout=30)
+        stopped = subprocess.run([*compose, "down"], cwd=ROOT, env=env, check=False, timeout=30)
         receipt["isolated_container_stopped"] = stopped.returncode == 0
         receipt["finished_at"] = datetime.now().astimezone().isoformat()
         (args.output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")

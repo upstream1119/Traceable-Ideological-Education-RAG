@@ -1,5 +1,7 @@
 # 检索中枢架构说明
 
+当前本机双教材入口见[本地启动与异常恢复](docs/local_runtime.md)。使用 `python scripts/run_local.py --profile local` 启动，检索与回答审核分别由 `src/retriever/hybrid_retriever.py` 和 `src/answer_workflow.py` 负责。
+
 ## 1. 当前目标
 
 当前阶段的目标不是直接接入真实 Milvus / Neo4j，而是先锁死检索中枢的固定流程、输入输出契约和验收口径，确保团队成员围绕同一条链路协作。

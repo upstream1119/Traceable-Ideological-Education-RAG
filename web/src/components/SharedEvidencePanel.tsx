@@ -11,7 +11,7 @@ export function generationLabel(response: RetrieveResponse): string {
     : response.generator_mode === "template" ? "教材证据模板摘要"
     : response.used_fallback === true ? "已回退至教材证据模板"
     : response.generator_mode === "llm" && response.provider_status === "success" && response.used_fallback === false
-      ? "在线回答 · 依据本次检索材料" : "生成状态未确认";
+      ? (response.generator_provider?.startsWith("ollama:") ? "本地回答 · 依据本次检索材料" : "在线回答 · 依据本次检索材料") : "生成状态未确认";
 }
 
 function formatPage(page: string | number | null): string {
@@ -62,7 +62,7 @@ export function SharedEvidencePanel({
   return (
     <section className="shared-evidence" aria-label="共享证据层">
       <div className="evidence-heading">
-        <div><p className="section-label">来源与审核</p><h3>共享证据层</h3></div>
+        <div><p className="section-label">来源与审核</p><h3>教材出处</h3></div>
         <span className={`decision-chip decision-${finalDecision.status}`}>{formatStatus(finalDecision.status)}</span>
       </div>
 
@@ -95,7 +95,7 @@ export function SharedEvidencePanel({
 
       {showEvidence ? (
         <>
-          <details className="evidence-block citation-disclosure" key={`${response.query}:${response.answer}`} open={compact ? undefined : true}>
+          <details className="evidence-block citation-disclosure" key={`${response.query}:${response.answer}`} open>
             <summary>核查依据 · 本次引用 {citations.length} 条</summary>
             <h4>回答引用</h4>
             {citations.length === 0 ? (

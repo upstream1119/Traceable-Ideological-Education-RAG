@@ -22,7 +22,7 @@ if [[ ! -s "$password_file" ]]; then
     printf 'ZHIZHENG_PG_LAB_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(24))')" > "$password_file"
 fi
 
-compose=(docker compose --env-file "$password_file" -f data/postgres/compose.test.yml)
+compose=(docker compose --env-file "$password_file" -f data/postgres/compose.test.yml -f data/postgres/compose.local.yml)
 export ZHIZHENG_PG_LAB_PASSWORD
 ZHIZHENG_PG_LAB_PASSWORD="$(cut -d= -f2 "$password_file")"
 case "${1:-}" in

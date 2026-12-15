@@ -6,7 +6,7 @@ it.each(["__proto__", "constructor", "toString"])("does not resolve inherited er
   const response = getMockRetrieveResponse("approved_evidence");
   response.generator_mode = "llm"; response.used_fallback = true; response.provider_status = status;
   render(<AnswerReadingView response={response} onOpenEvidence={vi.fn()} />);
-  expect(screen.getByRole("status")).toHaveTextContent("本次在线回答未成功");
+  expect(screen.getByRole("status")).toHaveTextContent("本次回答未成功");
 });
 
 it("does not claim a template completed grade adaptation", () => {

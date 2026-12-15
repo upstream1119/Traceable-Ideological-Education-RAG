@@ -97,6 +97,9 @@ class OpenAICompatibleLLMProvider:
             if self.extra_body:
                 request["extra_body"] = self.extra_body
             response = client.chat.completions.create(**request)
+            usage = getattr(response, "usage", None)
+            self.usage = {"model": model, "input_tokens": getattr(usage, "prompt_tokens", None),
+                          "output_tokens": getattr(usage, "completion_tokens", None)}
             if getattr(response.choices[0], "finish_reason", None) == "length":
                 return LLMGenerationResult(
                     text="",
@@ -197,6 +200,7 @@ class OllamaProvider:
     """仅使用本机独立 Ollama，不读取云端密钥或代理。"""
 
     timeout_seconds = 18
+    local_only = True
     response_format = "json"
     system_prompt = ""
 
@@ -207,11 +211,14 @@ class OllamaProvider:
     def generate(self, prompt: str) -> LLMGenerationResult:
         if self.model not in OLLAMA_MODELS:
             return LLMGenerationResult("", "ollama", "invalid_model")
+        # Conservative UTF-8 byte ceiling for byte-level BPE. Reserve chat framing and output.
+        if len((self.system_prompt + prompt).encode("utf8")) > 8192 - 900 - 128:
+            return LLMGenerationResult("", self.name, "context_budget_exceeded")
         messages = [{"role": "user", "content": prompt}]
         if self.system_prompt:
             messages.insert(0, {"role": "system", "content": self.system_prompt})
         payload = dict(model=self.model, messages=messages, stream=False, format=self.response_format,
-                       options=dict(num_ctx=8192, temperature=0, num_predict=900), keep_alive="2m")
+                       options=dict(num_ctx=8192, temperature=0, num_predict=900), keep_alive="10m")
         if self.model == "qwen3.5:4b":
             payload["think"] = False
         conn = http.client.HTTPConnection("127.0.0.1", 11435, timeout=self.timeout_seconds)
@@ -222,6 +229,8 @@ class OllamaProvider:
             if response.status != 200:
                 return LLMGenerationResult("", self.name, f"http_{response.status}")
             data = json.loads(response.read())
+            self.usage = {"model": self.model, "input_tokens": data.get("prompt_eval_count"),
+                          "output_tokens": data.get("eval_count")}
             if data.get("done_reason") == "length":
                 return LLMGenerationResult("", self.name, "truncated_response")
             content = data["message"]["content"]
@@ -250,3 +259,37 @@ def get_llm_provider(provider_name: str):
     if provider_name in {"qwen", "dashscope", "bailian", "qwen-plus"}:
         return QwenLLMProvider()
     return StubLLMProvider()
+
+def invoke_model(provider, prompt, *, selection=False, hits=None, graded=False, count=None):
+    """Apply provider-specific structured output rules at the model boundary."""
+    from time import perf_counter
+    from src.utils.runtime_audit import record_audit_event
+    if isinstance(provider, OllamaProvider):
+        if count is None:
+            from src.reviewer.semantic_checker import _sentence_catalog
+            provider.response_format = answer_schema(selection, _sentence_catalog(hits))
+            if selection:
+                provider.system_prompt += (
+                    "先读query再从sentences复制编号。每个所问要点只选最直接的一句，"
+                    "不为凑满四句添加背景。时序题每个事件各选一句，按发生时间排列。"
+                )
+            else:
+                provider.system_prompt += (
+                    "按问题逐项回答，每段只陈述一个要点，紧贴原句，supports中填写该要点的原句编号。"
+                    "没有依据时返回空paragraphs。"
+                )
+        else:
+            provider.response_format = review_schema(graded, count)
+            provider.system_prompt += (
+                "先通读全部段落判断是否答全问题，再单独判断每段是否有依据。"
+                "段号从1开始。supported只判断本段陈述与对应原文是否一致，"
+                "无需每段单独回答整个问题。原文照录也要检查是否断章取义。"
+            )
+    start = perf_counter()
+    if hasattr(provider, "usage"):
+        provider.usage = None
+    result = provider.generate(prompt)
+    record_audit_event("model_call", phase="generation" if count is None else "review",
+                       duration_ms=round((perf_counter()-start)*1000, 2), status=result.status,
+                       prompt_bytes=len(prompt.encode("utf8")), provider=result.provider_name, usage=getattr(provider, "usage", None))
+    return result

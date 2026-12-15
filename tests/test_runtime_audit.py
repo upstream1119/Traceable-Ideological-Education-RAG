@@ -35,8 +35,8 @@ def test_audit_preserves_raw_review_and_final_response(monkeypatch, tmp_path):
 def test_audit_disabled_keeps_response_unchanged(monkeypatch, tmp_path):
     monkeypatch.delenv("DACHUANG_AUDIT_ENABLED", raising=False)
     monkeypatch.setattr(audit, "AUDIT_ROOT", tmp_path)
-    monkeypatch.setattr(api, "run_retrieve", lambda *a, **k: {"answer": "原回答"})
-    assert api.retrieve(api.RetrieveRequest(query="测试")) == {"answer": "原回答"}
+    monkeypatch.setattr(api, "run_retrieve", lambda *a, **k: {"answer": "原回答", "final_decision": {"status": "approved", "can_output": True, "review_required": False}})
+    assert api.retrieve(api.RetrieveRequest(query="测试")) == {"answer": "原回答", "final_decision": {"status": "approved", "can_output": True, "review_required": False}}
     assert list(tmp_path.iterdir()) == []
 
 
@@ -45,7 +45,7 @@ def test_write_failure_is_reported_without_losing_answer(monkeypatch, tmp_path):
     blocked = tmp_path / "file"
     blocked.write_text("不是目录", encoding="utf-8")
     monkeypatch.setattr(audit, "AUDIT_ROOT", blocked)
-    monkeypatch.setattr(api, "run_retrieve", lambda *a, **k: {"answer": "原回答"})
+    monkeypatch.setattr(api, "run_retrieve", lambda *a, **k: {"answer": "原回答", "final_decision": {"status": "approved", "can_output": True, "review_required": False}})
     response = api.retrieve(api.RetrieveRequest(query="测试"))
     assert response["answer"] == "原回答"
     assert response["runtime_audit"]["saved"] is False

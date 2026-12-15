@@ -2,10 +2,9 @@ import os
 from src.utils.runtime_audit import record_audit_event
 from src.generator.grade_profiles import GRADE_PROFILES, focus_grade_evidence
 
-from src.generator.llm_provider import OllamaProvider, answer_schema, get_llm_provider, review_schema
+from src.generator.llm_provider import get_llm_provider, invoke_model
 from src.reviewer.semantic_checker import (
     EvidenceAlignmentError,
-    _sentence_catalog,
     build_selection_prompt,
     resolve_selection,
     build_teaching_prompt,
@@ -46,6 +45,25 @@ def _format_prompt_citation(citation: dict) -> str:
     return f"{doc} / {section} / {page_text}"
 
 
+def fit_local_evidence(query, hits):
+    """Reserve input space for review instructions. Keep evidence and citations intact."""
+    kept = []
+    remaining = 5200 - len(query.encode("utf8"))
+    seen = set()
+    for hit in hits:
+        if hit["id"] in seen:
+            continue
+        size = len(hit["text"].encode("utf8"))
+        if kept and size > remaining:
+            break
+        kept.append(hit)
+        seen.add(hit["id"])
+        remaining -= size
+    if len(kept) < len(hits):
+        record_audit_event("context_budget", retained=len(kept), candidates=len(hits))
+    return kept
+
+
 def generate_answer(
     query: str,
     hybrid_hits: list[dict],
@@ -53,6 +71,7 @@ def generate_answer(
     focus_entities: list[str] | None = None,
     *,
     evidence_first: bool = False,
+    on_review=None,
 ) -> dict:
     mode = _resolve_generator_mode()
     adaptation = {
@@ -71,6 +90,8 @@ def generate_answer(
         continuation_ids = {"chunk_sizheng_v1_166", "chunk_sizheng_v1_167"}
         if not continuation_ids.issubset({hit["id"] for hit in selected_hits}):
             selected_hits = focus_grade_evidence(query, selected_hits, focus_entities or [])
+    if mode == LLM_MODE and os.getenv("DACHUANG_LLM_PROVIDER", "").strip().lower() == "ollama":
+        selected_hits = fit_local_evidence(query, selected_hits)
     generated = render_answer_from_evidence(query, selected_hits)
     # 生成提示和审计共用模板确认后的证据编号。
     hit_by_id = {hit["id"]: hit for hit in selected_hits}
@@ -103,8 +124,8 @@ def generate_answer(
         if scope_notice:
             prompt += "\n服务端已核实的证据边界：" + scope_notice
         provider = get_llm_provider(provider_name)
-        # 两阶段在线流程在前端45秒超时内保守失败，不做自动重试。
-        provider.timeout_seconds = 18
+        # 本地模型空闲卸载后需要重新加载；在线请求保留原时限。
+        provider.timeout_seconds = 60 if provider_name == "ollama" else 18
         provider.max_retries = 0
         profile = GRADE_PROFILES.get(target_grade)
         if selection:
@@ -119,19 +140,7 @@ def generate_answer(
                 "不推断原文未说明的‘并非、而非、单纯依靠、只有、才最终’等排除结论。"
                 "可以少说，不必用完材料。只返回约定的paragraphs JSON，支持句编号放supports中。"
             )
-        if isinstance(provider, OllamaProvider):
-            provider.response_format = answer_schema(selection, _sentence_catalog(selected_hits))
-            if selection:
-                provider.system_prompt += (
-                    "先读query再从sentences复制编号。每个所问要点只选最直接的一句，"
-                    "不为凑满四句添加背景。时序题每个事件各选一句，按发生时间排列。"
-                )
-            else:
-                provider.system_prompt += (
-                    "按问题逐项回答，每段只陈述一个要点，紧贴原句，supports中填写该要点的原句编号。"
-                    "没有依据时返回空paragraphs。"
-                )
-        provider_result = provider.generate(prompt)
+        provider_result = invoke_model(provider, prompt, selection=selection, hits=selected_hits)
         record_audit_event(
             "generation_result", prompt=prompt, strategy="selection" if selection else "composition",
             provider=provider_result.provider_name,
@@ -176,14 +185,9 @@ def generate_answer(
                         "事实、语言、深度、连贯性分别判断；语言或深度不足不等于事实没有依据。"
                         "严格返回约定的复核JSON，不改写候选回答。"
                     )
-                if isinstance(provider, OllamaProvider):
-                    provider.response_format = review_schema(bool(profile), len(paragraphs))
-                    provider.system_prompt += (
-                        "先通读全部段落判断是否答全问题，再单独判断每段是否有依据。"
-                        "段号从1开始。supported只判断本段陈述与对应原文是否一致，"
-                        "无需每段单独回答整个问题。原文照录也要检查是否断章取义。"
-                    )
-                review = provider.generate(review_prompt)
+                if on_review:
+                    on_review()
+                review = invoke_model(provider, review_prompt, graded=bool(profile), count=len(paragraphs))
                 record_audit_event(
                     "review_result", prompt=review_prompt,
                     provider=review.provider_name,
@@ -202,7 +206,7 @@ def generate_answer(
                 paragraphs = [paragraphs[index] for index in accepted]
                 failure_stage = "evidence_boundary"
                 validate_question_boundaries(query, paragraphs, selected_hits)
-                if isinstance(provider, OllamaProvider):
+                if getattr(provider, "local_only", False):
                     validate_meeting_date(query, paragraphs)
                 if profile:
                     adaptation = assess_teaching_adaptation(review.text, target_grade, expression_issues)
@@ -235,7 +239,7 @@ def generate_answer(
                 failure_stage = None
         else:
             generated["used_fallback"] = True
-        if isinstance(provider, OllamaProvider) and generated["used_fallback"]:
+        if getattr(provider, "local_only", False) and generated["used_fallback"]:
             generated.setdefault("evidence_gaps", []).append("local_generation_unverified")
         generated["generator_mode"] = LLM_MODE
         generated["generator_provider"] = provider_result.provider_name

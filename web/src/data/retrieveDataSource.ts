@@ -43,7 +43,7 @@ export async function fetchTextbooks(signal: AbortSignal): Promise<TextbookOptio
   return textbooks;
 }
 
-const DEFAULT_RETRIEVE_TIMEOUT_MS = 45_000;
+const DEFAULT_RETRIEVE_TIMEOUT_MS = import.meta.env.VITE_LOCAL_MODEL === "1" ? 135_000 : 45_000;
 
 function resolveApiBaseUrl(configuredBaseUrl = import.meta.env.VITE_API_BASE_URL): string {
   const baseUrl = configuredBaseUrl?.trim();

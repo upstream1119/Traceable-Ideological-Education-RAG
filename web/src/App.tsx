@@ -1,3 +1,5 @@
+import "./study.css";
+import { AnswerActions } from "./components/AnswerActions";
 import { type FormEvent, useEffect, useState } from "react";
 import { ContractErrorState } from "./components/ContractErrorState";
 import { RequestErrorState } from "./components/RequestErrorState";
@@ -62,6 +64,8 @@ export default function App({
     useState<SubmittedQuery | null>(null);
   const [runtimeState, setRuntimeState] = useState<RuntimeState>({ kind: "idle" });
   const [contextQuestion, setContextQuestion] = useState("");
+  const [replay,setReplay] = useState<SubmittedQuery | null>(null);
+  const [history, setHistory] = useState<Array<{submission: SubmittedQuery; result: RetrieveResponse; topic: string}>>([]);
   const apiMode = import.meta.env.VITE_RETRIEVE_MODE === "api";
   const textbookFilters = apiMode && import.meta.env.VITE_TEXTBOOK_FILTERS === "1";
   const [textbooks, setTextbooks] = useState<TextbookOption[] | null>(null);
@@ -93,6 +97,8 @@ export default function App({
     setSubmittedQuery(null);
     setRuntimeState({ kind: "idle" });
     setContextQuestion("");
+    setHistory([]);
+    setReplay(null);
   }
 
   useEffect(() => {
@@ -120,9 +126,12 @@ export default function App({
         const boundaryResult = validateRetrieveResponse(response);
         if (boundaryResult.ok) {
           const result = boundaryResult.data;
-          if (apiMode && !result.clarification && !result.effective_query) {
-            setContextQuestion(submittedQuery.request.query.slice(0, 4096));
+          if (apiMode && !result.clarification) {
+            const topic = result.effective_query ? submittedQuery.request.previous_question ?? "" : submittedQuery.request.query.slice(0, 4096);
+            setContextQuestion(topic);
+            setHistory(old => [{submission: submittedQuery, result, topic}, ...old].slice(0, 5));
           }
+          if (apiMode) setQueryDraft(draft => draft.trim() === submittedQuery.request.query ? "" : draft);
           setRuntimeState({ kind: "success", response: result });
           return;
         }
@@ -168,31 +177,50 @@ export default function App({
     });
   }
   function retrySubmittedQuery() {
-    if (!submittedQuery) return;
+    const snapshot = submittedQuery ?? replay;
+    if (!snapshot) return;
     stopActiveNarration();
-    setSubmittedQuery({ ...submittedQuery, request: { ...submittedQuery.request } });
+    setSubmittedQuery({ ...snapshot, request: { ...snapshot.request } });
   }
 
+  const idle = runtimeState.kind === "idle";
+  const busy = runtimeState.kind === "loading";
   return (
-    <main className="app-shell">
+    <main className={`app-shell study ${idle ? "welcome" : "reading"}`}>
       <header className="app-header">
-        <div>
-          <p className="project-kicker">思政历史 · 时空探索</p>
-          <h1>智证思政</h1>
-          <p className="app-lede">基于知识图谱与证据审查的可信人工智能教育系统</p>
+        <h1><span aria-hidden="true">证</span>智证思政</h1>
+        <div className="session-tools">
+          {history.length > 0 && <details><summary>最近提问 · {history.length}</summary>
+            <div>{history.map(({submission,result,topic}, index) => <button key={index} type="button" onClick={event => {
+              stopActiveNarration();
+              setSubmittedQuery(null);
+              setReplay(submission);
+              setContextQuestion(topic);
+              setQueryDraft("");
+              setTargetGrade(submission.request.target_grade ?? null);
+              setRuntimeState({kind:"success",response:result});
+              event.currentTarget.closest("details")?.removeAttribute("open");
+            }}>{submission.request.query}</button>)}</div>
+          </details>}
+          <button type="button" onClick={() => {clearScopedResult();setQueryDraft("");}}>新建会话</button>
         </div>
-        <span className="header-mark">智证思政 · 第一版</span>
       </header>
-
-      <form
-        className="query-strip"
-        aria-label="演示查询控制"
-        onSubmit={handleSubmit}
-      >
-        <div>
-          <p className="section-label">当前演示查询</p>
-          <h2>从可信回答开始探索一段思政历史</h2>
-        </div>
+      {idle && <div className="intro">
+        <div className="landscape" aria-hidden="true"><i/><b/><em/></div>
+        <h2>今天，想从哪段历史读起？</h2>
+        <p>基于知识图谱与证据审查，按教材提问，随时回看原文</p>
+      </div>}
+      <form className="composer" aria-label="教材问答" onSubmit={handleSubmit}>
+        <textarea id="query-draft" aria-label="查询问题" rows={idle ? 3 : 2}
+          placeholder={contextQuestion ? "继续追问，或输入新问题…" : "输入你的问题，例如：遵义会议在什么时候召开？"}
+          value={queryDraft} onChange={event => {stopActiveNarration();setQueryDraft(event.target.value);}}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (!busy) event.currentTarget.form?.requestSubmit();
+            }
+          }} />
+        <div className="filters">
         {!apiMode && <label htmlFor="mock-scenario">
           演示场景
           <select
@@ -208,15 +236,6 @@ export default function App({
             ))}
           </select>
         </label>}
-        <label htmlFor="query-draft">
-          问题
-          <input
-            id="query-draft"
-            aria-label="查询问题"
-            value={queryDraft}
-            onChange={(event) => { stopActiveNarration(); setQueryDraft(event.target.value); }}
-          />
-        </label>
         <label htmlFor="target-grade">
           目标学段
           <select
@@ -268,41 +287,34 @@ export default function App({
             </> : <p>正在读取教材目录……</p>}
           </div>}
         </>}
-        <button type="submit" disabled={!queryDraft.trim() || (textbookFilters && !textbooks)}>
-          提交查询
-        </button>
-        {apiMode && (contextQuestion || submittedQuery) && <div>
-          {contextQuestion && <p>当前会话主题问题：{contextQuestion}</p>}
-          <button type="button" onClick={() => {
-            clearScopedResult();
-            setQueryDraft("");
-          }}>新建会话</button>
-        </div>}
-      </form>
-
-      <div className="example-queries" aria-label="示例问题">
-        <p>示例仅填入问题，点击“提交查询”后才会请求。</p>
-        {["遵义会议如何发挥思想政治教育作用？", "长征形成了什么精神？", LEARNING_QUESTION].map((question) => (
-          <button type="button" key={question} onClick={() => { stopActiveNarration(); setQueryDraft(question); }}>{question}</button>
-        ))}
-      </div>
-
-      <details className="demo-meta">
-        <summary>演示 / 开发信息</summary>
-        <div className="meta-grid">
-          <p>数据源由启动配置选择；专题资料不是本次问题的检索结果。</p>
-          <p>请求 → 响应校验 → 决策门控 → 回答与证据展示；地图为城市／县域参考点。</p>
+        {busy ? <button type="button" className="send" onClick={() => {
+          stopActiveNarration();setSubmittedQuery(null);setRuntimeState({kind:"idle"});
+        }}>取消请求</button> : <button type="submit" className="send" disabled={!queryDraft.trim() || (textbookFilters && !textbooks)}>
+          提交查询<span aria-hidden="true"> ↑</span>
+        </button>}
         </div>
-      </details>
-
-      {runtimeState.kind === "loading" ? <p role="status">
-        {runtimeState.stage ? stageLabels[runtimeState.stage] : "正在连接问答服务"}……
-      </p> : null}
+      </form>
+      {contextQuestion && <p className="topic-line">当前会话主题问题：{contextQuestion}</p>}
+      {idle && <section className="suggestions" aria-label="示例问题">
+        {["遵义会议在什么时候召开？","长征形成了什么精神？",LEARNING_QUESTION].map((q,i) =>
+          <button key={q} type="button" onClick={() => {setQueryDraft(q);document.getElementById("query-draft")?.focus();}}>
+            <span aria-hidden="true">{["历史事件","概念理解","专题练习"][i]} ↗</span>{q}
+          </button>)}
+      </section>}
+      {busy && <div role="status" className="progress-line">
+        {Object.entries(stageLabels).map(([key,label]) => <span key={key} aria-current={runtimeState.stage === key ? "step" : undefined}>{label}</span>)}
+      </div>}
       {runtimeState.kind === "success" ? (
         runtimeState.response.clarification ? (
           <p role="status">{runtimeState.response.clarification}</p>
         ) : <>
           {runtimeState.response.effective_query && <p>本次按「{runtimeState.response.effective_query}」检索。</p>}
+          <div className="result-bar">
+            <strong>{runtimeState.response.query}</strong>
+            {(submittedQuery || replay) && <button type="button" onClick={retrySubmittedQuery}>重新查询</button>}
+            {runtimeState.response.final_decision.status === "approved" &&
+              <AnswerActions key={runtimeState.response.query + runtimeState.response.answer} result={runtimeState.response}/>}
+          </div>
           <DecisionGate response={runtimeState.response} />
         </>
       ) : null}

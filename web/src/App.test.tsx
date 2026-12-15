@@ -362,3 +362,31 @@ describe("App Shell", () => {
     },
   );
 });
+
+
+it("cancels the current stream and ignores late responses", async () => {
+  const retrieveStream = vi.fn(() => new Promise<RetrieveResponse>(() => {}));
+  render(<App dataSourceFactory={() => ({retrieve:vi.fn(),retrieveStream})}/>);
+  submitQuery();
+  fireEvent.click(await screen.findByRole("button",{name:"取消请求"}));
+  expect(vi.mocked(retrieveStream).mock.calls).toHaveLength(1);
+  expect(screen.queryByLabelText("正式回答")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("查询问题")).toHaveValue("测试问题");
+});
+
+it("stores feedback for the tab and restores a previous result without another request", async () => {
+  vi.stubEnv("VITE_RETRIEVE_MODE", "api");
+  const retrieve = vi.fn().mockResolvedValue(getMockRetrieveResponse("approved_evidence"));
+  try {
+    render(<App dataSourceFactory={() => ({retrieve})}/>);
+    submitQuery("第一题");
+    fireEvent.click(await screen.findByText("需改进"));
+    fireEvent.click(screen.getByText("引用不符"));
+    expect(sessionStorage.getItem("zhizheng.feedback")).toContain("引用不符");
+    submitQuery("第二题");
+    fireEvent.click(await screen.findByText("最近提问 · 2"));
+    fireEvent.click(screen.getByRole("button",{name:"第一题"}));
+    expect(screen.getByText("当前会话主题问题：第一题")).toBeVisible();
+    expect(retrieve).toHaveBeenCalledTimes(2);
+  } finally {sessionStorage.removeItem("zhizheng.feedback");vi.unstubAllEnvs();}
+});

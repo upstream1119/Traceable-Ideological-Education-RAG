@@ -5,3 +5,4 @@ networkx
 openai>=1.0
 pyyaml
 pytest
+psycopg[binary,pool]>=3.2,<4

@@ -1,5 +1,7 @@
 # 多智能体赋能的跨模态零幻觉交互式思政教育系统 - 开发指南
 
+当前本机双教材入口见[本地启动与异常恢复](docs/local_runtime.md)。使用 `python scripts/run_local.py --profile local` 启动，检索与回答审核分别由 `src/retriever/hybrid_retriever.py` 和 `src/answer_workflow.py` 负责。
+
 ## ⚙️ 1. 环境准备（当前：Windows 本地试运行）
 确保你已经安装 Conda，并在 PowerShell 执行：
 ```powershell
@@ -254,7 +256,7 @@ FAISS 与 pgvector 纯向量对照使用 `scripts/compare_postgres_faiss.py --ve
 在项目 Python 环境和仓库根目录运行下列命令。将 BGE 路径换成本机位置，使用新输出目录，确保本次验收的三个端口空闲。
 
 ```powershell
-python -B scripts/verify_v2_delivery.py `
+python -B scripts/verify_v2_delivery.py --isolated `
   --base-import outputs/postgres/2026-12-07-first-import/import.psql `
   --second-book outputs/postgres/2026-12-08-textbook-pilot/textbook-ch05-pilot.jsonl `
   --encoder-python PATH_TO_BGE_PYTHON `

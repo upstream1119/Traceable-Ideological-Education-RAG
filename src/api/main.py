@@ -1,4 +1,7 @@
 import asyncio
+import os
+from contextlib import asynccontextmanager
+from urllib.request import ProxyHandler, build_opener
 import json
 import logging
 from threading import Event
@@ -9,18 +12,26 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from src.retriever.hybrid_retriever import retrieve as run_retrieve
 from src.retriever.postgres_textbooks import (
-    ID_PATTERN, TextbookScopeNotFound, TextbookStoreUnavailable, postgres_enabled, read_catalog,
+    ID_PATTERN, close_pool, search_textbooks, TextbookScopeNotFound, TextbookStoreUnavailable, postgres_enabled, read_catalog,
 )
 from src.utils.runtime_audit import audit_request, record_audit_event
 from src.vector.local_bge import LocalVectorUnavailable
 
 
-app = FastAPI(title="KG-RAG Minimal API")
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        yield
+    finally:
+        close_pool()
+
+
+app = FastAPI(title="智证思政", lifespan=lifespan)
 logger = logging.getLogger(__name__)
 
 
 class RetrieveRequest(BaseModel):
-    query: str = Field(..., description="用户查询文本")
+    query: str = Field(..., min_length=1, max_length=4096, description="用户查询文本")
     target_grade: Literal[
         "primary",
         "junior_high",
@@ -35,6 +46,31 @@ class RetrieveRequest(BaseModel):
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "zhizheng-sizheng"}
+
+
+@app.get("/ready")
+def ready():
+    checks = {"status": "ok", "service": "zhizheng-sizheng"}
+    if postgres_enabled():
+        try:
+            corpus, hits = search_textbooks("教材", None, None, 1)
+            if not hits:
+                raise TextbookStoreUnavailable("教材库为空")
+            checks.update(chunks=len(corpus), encoder="bge", database=os.getenv("DACHUANG_PG_TRANSPORT", "psql"))
+        except (TextbookStoreUnavailable, LocalVectorUnavailable) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if os.getenv("DACHUANG_LLM_PROVIDER") == "ollama":
+        from src.generator.llm_provider import OLLAMA_MODELS
+        model = os.getenv("DACHUANG_OLLAMA_MODEL", OLLAMA_MODELS[0])
+        try:
+            with build_opener(ProxyHandler({})).open("http://127.0.0.1:11435/api/tags", timeout=3) as response:
+                names = [x["name"] for x in json.load(response)["models"]]
+            if model not in OLLAMA_MODELS or model not in names:
+                raise ValueError
+            checks["model"] = model
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="本地模型不可用") from exc
+    return checks
 
 
 @app.get("/textbooks")
@@ -64,6 +100,13 @@ def _run_query(payload, scope, *, transport="json", **options):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except (LocalVectorUnavailable, TextbookStoreUnavailable) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        decision = response.get("final_decision") or {}
+        approved = (decision.get("status") == "approved" and decision.get("can_output") is True
+                    and decision.get("review_required") is False)
+        if not approved and "answer" in response:
+            if audit is not None:
+                audit["withheld_answer"] = response["answer"]
+            response = {**response, "answer": ""}
         if audit is not None:
             response["runtime_audit"] = {
                 "request_id": audit["request_id"],
@@ -109,10 +152,6 @@ async def retrieve_stream(payload: RetrieveRequest):
                     payload, scope, transport="sse",
                     on_progress=lambda stage: emit("progress", {"stage": stage}),
                 )
-                decision = result["final_decision"]
-                if (decision["status"] != "approved" or decision["can_output"] is not True
-                        or decision["review_required"] is not False):
-                    result = {**result, "answer": ""}
                 emit("result", result)
             except StreamDisconnected:
                 return
