@@ -17,7 +17,7 @@ def candidate(text="长征精神的重要表现包括革命英雄主义和革命
 
 
 def run(monkeypatch, payload, review=None, review_status="success", hits=None,
-        target_grade=None):
+        target_grade=None, query="长征形成了什么精神？", evidence_first=False):
     calls = []
     class Provider:
         def generate(self, prompt):
@@ -28,13 +28,36 @@ def run(monkeypatch, payload, review=None, review_status="success", hits=None,
     monkeypatch.setenv("DACHUANG_GENERATOR_MODE", "llm")
     monkeypatch.setattr(evidence_generator, "get_llm_provider", lambda name: Provider())
     result = evidence_generator.generate_answer(
-        "长征形成了什么精神？", HITS if hits is None else hits,
-        target_grade=target_grade,
+        query, HITS if hits is None else hits,
+        target_grade=target_grade, evidence_first=evidence_first,
     )
     return result, calls
 
 
 REVIEW = {"answers_question": True, "checks": [{"paragraph": 1, "supported": True, "reason": "两种精神均有原文依据。"}]}
+
+
+def test_selection_keeps_actors_separate_and_requires_complete_review(monkeypatch):
+    hits = [dict(HITS[0], title="遵义会议", text="遵义会议后，总政治部发布指示。刘伯承率领先遣支队开展宣传活动。")]
+    payload = {"quote_ids": ["E1S1", "E1S2"]}
+    options = dict(hits=hits, query="遵义会议有什么影响？", evidence_first=True)
+    review = {"answers_question": True, "checks": [
+        {"paragraph": i, "supported": True, "reason": "有据"} for i in (1, 2)]}
+    result, calls = run(monkeypatch, payload, review, **options)
+    assert len(calls) == 2 and "quote_ids" in calls[0]
+    assert result["answer"] == "遵义会议后，总政治部发布指示。[1]\n\n刘伯承率领先遣支队开展宣传活动。[1]"
+    review["checks"][1]["supported"] = False
+    assert run(monkeypatch, payload, review, **options)[0]["used_fallback"]
+
+
+@pytest.mark.parametrize("payload", [
+    candidate(), {"quote_ids": []}, {"quote_ids": ["E1S1", "E1S1"]},
+    {"quote_ids": ["E1S1"], "text": "新增月份"}, {"quote_ids": ["E2S1"]}, {"quote_ids": [{}]},
+])
+def test_selection_rejects_invented_text_or_invalid_ids(monkeypatch, payload):
+    result, calls = run(monkeypatch, payload, REVIEW, query="长征精神有什么意义？", evidence_first=True)
+    assert len(calls) == 1 and result["used_fallback"]
+    assert result["failure_stage"] == "validation"
 
 
 def test_direct_answer_requires_quote_validation_and_separate_review(monkeypatch):

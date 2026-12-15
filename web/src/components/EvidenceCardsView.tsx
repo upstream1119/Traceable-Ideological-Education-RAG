@@ -27,8 +27,11 @@ export function EvidenceCardsView({ response }: EvidenceCardsViewProps) {
     if (outer) outer.open = true;
     const original = item.querySelector("details");
     if (original) original.open = true;
-    item.focus();
-    item.scrollIntoView?.({ behavior: "auto", block: "start" });
+    item.focus({preventScroll:true});
+    const spread = item.closest(".reading-spread");
+    const offset = spread ? item.getBoundingClientRect().top - spread.getBoundingClientRect().top : Infinity;
+    const anchor = spread && window.innerWidth > 950 && offset < window.innerHeight * .45 ? spread : item;
+    anchor.scrollIntoView?.({ behavior: "auto", block: "start" });
   }
   function navigate(destination: LearningDestination) {
     const target = destination === "evidence" ? evidenceRef.current : destination === "graph" ? graphRef.current : timelineRef.current;
@@ -44,16 +47,18 @@ export function EvidenceCardsView({ response }: EvidenceCardsViewProps) {
         </div>
         <span className="route-badge">证据卡片</span>
       </div>
+      <div className="reading-spread">
       <article ref={answerRef} tabIndex={-1} className="answer-panel trusted-answer" aria-label="正式回答">
         <AnswerReadingView response={response} onOpenEvidence={openEvidence} />
       </article>
+      <div ref={evidenceRef} tabIndex={-1} aria-label="回答与原文阅读区域"><SharedEvidencePanel response={response} compact /></div>
+      </div>
       <DigitalNarrator response={response} />
       <p className="learning-entry"><button type="button" onClick={() => {
         if (exerciseRef.current) exerciseRef.current.open = true;
         learningRef.current?.focus();
         learningRef.current?.scrollIntoView?.({ behavior: "auto", block: "start" });
       }}>打开专题练习（可选）</button></p>
-      <div ref={evidenceRef} tabIndex={-1} aria-label="回答与原文阅读区域"><SharedEvidencePanel response={response} compact /></div>
       <div className="teaching-exploration-grid">
       <div ref={graphRef} tabIndex={-1} aria-label="主题关系阅读区域">
       <RetrievalGraphView response={response} />

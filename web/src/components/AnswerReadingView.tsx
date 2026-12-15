@@ -36,17 +36,18 @@ export function AnswerReadingView({ response, onOpenEvidence }: AnswerReadingVie
     && response.used_fallback === false;
   const adaptation = response.teaching_adaptation;
   const reasons: Record<string, string> = {
+    context_budget_exceeded: "教材内容超过本地模型容量", timeout: "本地模型超时", connection_error: "本地模型连接失败", invalid_model: "本地模型配置有误",
     provider_timeout: "在线请求超时", provider_connection_error: "在线服务连接失败",
     provider_auth_error: "在线服务认证失败", provider_access_denied: "在线服务访问未获授权",
     provider_rate_limit: "在线服务限流或额度受限", provider_invalid_request: "在线请求参数未被接受",
-    provider_model_unavailable: "所选在线模型暂不可用", truncated_response: "在线回答超过输出长度限制",
-    empty_response: "在线服务返回空内容", missing_api_key: "尚未配置在线服务密钥",
+    provider_model_unavailable: "所选在线模型暂不可用", truncated_response: "回答超过输出长度限制",
+    empty_response: "模型返回空内容", missing_api_key: "尚未配置在线服务密钥",
   };
   const knownReason = Object.prototype.hasOwnProperty.call(reasons, response.provider_status ?? "")
     ? reasons[response.provider_status!] : undefined;
   const fallbackReason = knownReason ??
     (response.failure_stage === "validation" ? "回答依据未通过校验" : response.failure_stage === "review"
-      ? "回答未通过自动复核或复核服务失败" : "本次在线回答未成功");
+      ? "回答未通过自动复核或复核服务失败" : "本次回答未成功");
   return <div className="answer-reading">
     <p className="generation-label" aria-label="回答生成方式">{generationLabel(response)}</p>
     {scopeNotice ? <p className="guardrail-note" role="note">{scopeNotice}</p> : null}

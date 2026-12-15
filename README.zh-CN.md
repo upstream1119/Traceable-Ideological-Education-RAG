@@ -1,10 +1,14 @@
 # Traceable Ideological Education RAG
 
+当前本机双教材入口见[本地启动与异常恢复](docs/local_runtime.md)。使用 `python scripts/run_local.py --profile local` 启动，检索与回答审核分别由 `src/retriever/hybrid_retriever.py` 和 `src/answer_workflow.py` 负责。
+
+**智证思政 2.0** · [版本范围与验收记录](docs/v2_freeze.md) · [运行指南](README_run.md#20-本机交付验收)
+
 > 2026-11-02整合已通过[PR #51](https://github.com/upstream1119/Traceable-Ideological-Education-RAG/pull/51)合入主线：308条语料、图谱逐边原文、时空ID联动及小红军二维讲解员已接入；40题local/template工程回归通过。真实LLM/学段表达、原PDF与坐标核验仍未完成，不代表V1.0已正式发布。运行与演示入口见[验收说明](docs/v1_acceptance.md)，审查范围见[整合审查](docs/v1_integration_review.md)。下文保留早期基线的历史说明。
 
 [English README](./README.md)
 
-本地一体启动：使用现有环境运行python -B scripts/run_local.py；配置、健康检查和恢复操作见[本地运行说明](docs/local_runtime.md)。启动器固定local/template，不自动安装依赖或调用付费模型。
+本地一体启动：使用现有环境运行 `python -B scripts/run_local.py`，默认使用模板。加 `--ollama` 使用本机千问，在线千问需显式选择 `--online`。配置、健康检查和恢复操作见[本地运行说明](docs/local_runtime.md)。
 
 面向思政教育的可溯源 KG-RAG 系统，关注 Citation 溯源、多智能体审查、政治安全审查和跨模态学习交互。
 

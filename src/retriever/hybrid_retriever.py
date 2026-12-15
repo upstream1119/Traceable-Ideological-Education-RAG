@@ -2,10 +2,11 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 
-from src.agents.agent_trace import build_agent_trace, build_final_decision
+from src.answer_workflow import run_answer_workflow
 from src.generator.evidence_generator import generate_answer
 from src.graph.graph_store import (
     build_adjacency,
@@ -15,12 +16,17 @@ from src.graph.graph_store import (
     find_entity_paths,
     load_triples,
 )
-from src.retriever.section_reranker import rerank_hits_by_query_terms
-from src.reviewer.policy_checker import check_policy_risk
-from src.reviewer.source_checker import check_answer_sources
-from src.router.display_router import build_display_route
+from src.retriever.bm25 import BM25Index
+from src.retriever.conversation import CLARIFICATION, resolve_followup
+from src.retriever.postgres_textbooks import postgres_enabled, search_textbooks
+from src.retriever.rank_fusion import reciprocal_rank_fusion, rerank_sections
+from src.retriever.section_reranker import QUERY_SECTION_TERMS, rerank_hits_by_query_terms
+from src.reviewer.evidence_coverage import missing_named_terms
+from src.router.display_router import MODE_EVIDENCE_CARDS, build_display_route
+from src.utils.runtime_audit import record_audit_event, record_corpus_version
 from src.vector.embedding_provider import QwenEmbeddingProvider
 from src.vector.faiss_store import FaissVectorStore
+from src.vector.local_bge import retrieve_local_bge
 
 
 PROJECT_NAME = "多智能体赋能的跨模态零幻觉交互式思政教育系统"
@@ -28,6 +34,7 @@ TEAM_MODE = "team"
 MOCK_MODE = "mock"
 LOCAL_MODE = "local"
 FAISS_VECTOR_BACKEND = "faiss"
+BM25_TEXT_BACKEND = "bm25"
 VECTOR_BACKEND_ENV = "DACHUANG_VECTOR_BACKEND"
 FAISS_INDEX_DIR_ENV = "DACHUANG_FAISS_INDEX_DIR"
 VECTOR_TOP_K = 3
@@ -51,6 +58,7 @@ MOCK_ENTITY_MAP = {
     "党的干部教育": "干部教育",
     "干部教育": "干部教育",
     "遵义会议": "遵义会议",
+    "黎平会议": "黎平会议",
     "长征": "长征",
     "毛泽东": "毛泽东",
     "与妻书": "与妻书",
@@ -165,17 +173,18 @@ def _resolve_faiss_index_dir() -> Path | None:
     return Path(index_dir) if index_dir else None
 
 
-def extract_query_entities(query: str) -> list[str]:
+def extract_query_entities(query: str, corpus: list[dict] | None = None) -> list[str]:
+    corpus = _load_demo_knowledge_base() if corpus is None else corpus
     entities: list[str] = []
     for keyword, entity in MOCK_ENTITY_MAP.items():
         if keyword in query and entity not in entities:
             entities.append(entity)
-    for item in _load_demo_knowledge_base():
+    for item in corpus:
         for entity in item.get("entities", []):
             if entity in query and entity not in entities:
                 entities.append(entity)
     if not entities or set(entities).issubset({"思想政治教育", "政治教育"}):
-        for item in _load_demo_knowledge_base():
+        for item in corpus:
             for tag in item.get("tags", []):
                 if (
                     len(tag) >= 2
@@ -303,6 +312,9 @@ def _score_graph_hit(
     query_entities: list[str],
     expanded_entities: list[str],
     item: dict,
+    adjacency: dict,
+    relation_lookup: dict,
+    edge_lookup: dict,
 ) -> tuple[float, list[str], list[dict]]:
     score = 0.0
     content = _build_search_content(item)
@@ -327,10 +339,10 @@ def _score_graph_hit(
         find_entity_paths(
             query_entities,
             related_entities,
-            _load_demo_adjacency(),
-            _load_demo_relation_lookup(),
+            adjacency,
+            relation_lookup,
             max_hops=2,
-            edge_lookup=_load_demo_edge_lookup(),
+            edge_lookup=edge_lookup,
         ),
         query_entities,
         related_entities,
@@ -341,19 +353,22 @@ def _score_graph_hit(
 
 
 def retrieve_vector(query: str, query_entities: list[str], top_k: int = VECTOR_TOP_K) -> list[dict]:
-    """
-    第一路召回：向量语义召回 (Vector Retrieval)
-    架构师视角：利用 Embedding 捕获文本的深层语义。优点是“懂同义词，泛化好”，缺点是“容易不够精准”。
-    未来改造：接入真实的 Embedding 模型 + FAISS 向量数据库。
-    """
-    if _resolve_vector_backend() == FAISS_VECTOR_BACKEND:
+    """Compatibility field for the rule, experimental BM25, or FAISS retrieval path."""
+    backend = _resolve_vector_backend()
+    if backend == BM25_TEXT_BACKEND:
+        return _retrieve_bm25(query, top_k)
+    if backend == FAISS_VECTOR_BACKEND:
         faiss_hits = _retrieve_faiss_vector(query, top_k=top_k)
         if faiss_hits:
             return faiss_hits
 
+    return _retrieve_rule(query, query_entities, top_k)
+
+
+def _retrieve_rule(query, query_entities, top_k, corpus=None):
     scored_hits = []
     rank_keys = {}
-    for item in _load_demo_knowledge_base():
+    for item in (_load_demo_knowledge_base() if corpus is None else corpus):
         score = _score_vector_hit(query, query_entities, item)
         if score <= 0:
             continue
@@ -375,6 +390,34 @@ def retrieve_vector(query: str, query_entities: list[str], top_k: int = VECTOR_T
         )
     scored_hits.sort(key=lambda hit: rank_keys[hit["id"]], reverse=True)
     return scored_hits[:top_k]
+
+
+@lru_cache(maxsize=1)
+def _load_bm25_index():
+    return _build_bm25_index(_load_demo_knowledge_base())
+
+
+def _build_bm25_index(corpus):
+    records = {item["id"]: item for item in corpus}
+    index = BM25Index({doc_id: _build_search_content(item) for doc_id, item in records.items()})
+    return records, index
+
+
+def _retrieve_bm25(query: str, top_k: int, corpus=None) -> list[dict]:
+    records, index = _load_bm25_index() if corpus is None else _build_bm25_index(corpus)
+    ranked = index.search(query, top_k)
+    if not ranked:
+        return []
+    highest_score = ranked[0][1]
+    hits = []
+    for doc_id, score in ranked:
+        item = records[doc_id]
+        hits.append({
+            **{field: item[field] for field in ("id", "source", "title", "text", "citation")},
+            # The existing fusion consumes bounded scores. Normalize within this query.
+            "vector_score": round(0.99 * score / highest_score, 6),
+        })
+    return hits
 
 
 def _retrieve_faiss_vector(query: str, top_k: int = VECTOR_TOP_K) -> list[dict]:
@@ -403,23 +446,36 @@ def _retrieve_faiss_vector(query: str, top_k: int = VECTOR_TOP_K) -> list[dict]:
     return rerank_hits_by_query_terms(query, hits)[:top_k]
 
 
-def retrieve_graph(query_entities: list[str], top_k: int = GRAPH_TOP_K) -> list[dict]:
+def retrieve_graph(query_entities: list[str], top_k: int = GRAPH_TOP_K, *,
+                   corpus=None, graph_evidence_ids=None) -> list[dict]:
     """
     第二路召回：知识图谱召回 (Graph Retrieval)
     架构师视角：基于实体间的明确关系进行游走。优点是“极其精准，逻辑严密（零幻觉底座）”，缺点是“缺乏语义泛化”。
     未来改造：接入真实的 Neo4j 图数据库，使用 Cypher 语句查询 1-hop 或 2-hop 关系节点。
     """
-    expanded_entities = expand_entities(
-        query_entities,
-        _load_demo_adjacency(),
-        max_hops=2,
-    )
+    if graph_evidence_ids is None:
+        adjacency = _load_demo_adjacency()
+        relations = _load_demo_relation_lookup()
+        edges = _load_demo_edge_lookup()
+    else:
+        triples = []
+        for triple in _load_demo_triples():
+            sources = [chunk_id for chunk_id in triple["source_chunk_ids"] if chunk_id in graph_evidence_ids]
+            if sources:
+                triples.append({**triple, "source_chunk_ids": sources})
+        adjacency = build_adjacency(triples)
+        relations = build_relation_lookup(triples)
+        edges = build_edge_lookup(triples)
+    expanded_entities = expand_entities(query_entities, adjacency, max_hops=2)
     scored_hits = []
-    for item in _load_demo_knowledge_base():
+    for item in (_load_demo_knowledge_base() if corpus is None else corpus):
         score, related_entities, graph_paths = _score_graph_hit(
             query_entities,
             expanded_entities,
             item,
+            adjacency,
+            relations,
+            edges,
         )
         if score <= 0:
             continue
@@ -478,6 +534,53 @@ def fuse_results(vector_hits: list[dict], graph_hits: list[dict], knowledge_base
 
     hybrid_hits.sort(key=lambda hit: hit["hybrid_score"], reverse=True)
     return hybrid_hits
+
+
+def retrieve_rrf(query, entities, graph_hits, corpus, *, postgres_hits=None):
+    scoped_corpus = corpus if postgres_hits is not None else None
+    vector_hits = retrieve_local_bge(query, corpus, VECTOR_TOP_K) if postgres_hits is None else postgres_hits
+    vector_route = "bge_faiss" if postgres_hits is None else "bge_pgvector"
+    routes = {
+        "rule": _retrieve_rule(query, entities, VECTOR_TOP_K, scoped_corpus),
+        "bm25": _retrieve_bm25(query, VECTOR_TOP_K, scoped_corpus),
+        vector_route: vector_hits,
+        "graph": graph_hits,
+    }
+    corpus_by_id = {item["id"]: item for item in corpus}
+    ranking = reciprocal_rank_fusion({name: [hit["id"] for hit in hits] for name, hits in routes.items()})
+    reranked = rerank_sections(query, ranking, corpus_by_id)
+    graph_by_id = {hit["id"]: hit for hit in graph_hits}
+    vector_by_id = {hit["id"]: hit["vector_score"] for hit in vector_hits}
+    hybrid_hits = []
+    for hit in reranked:
+        doc_id = hit["id"]
+        item, graph = corpus_by_id[doc_id], graph_by_id.get(doc_id, {})
+        hybrid_hits.append({
+            **{key: item[key] for key in ("id", "source", "title", "text", "citation")},
+            "vector_score": vector_by_id.get(doc_id, 0.0),
+            "graph_score": graph.get("graph_score", 0.0),
+            "related_entities": graph.get("related_entities", []),
+            "graph_paths": graph.get("graph_paths", []),
+            "hybrid_score": hit["score"],
+            "rrf_score": hit["rrf_score"],
+            "section_boost": hit["section_boost"],
+            "route_ranks": hit["routes"],
+        })
+    return vector_hits, hybrid_hits
+
+
+def _attach_existing_graph_metadata(corpus):
+    originals = {item["id"]: item for item in _load_demo_knowledge_base()}
+    evidence_ids = set()
+    for item in corpus:
+        old = originals.get(item["id"])
+        if (old and old["text"] == item["text"] and old["title"] == item["title"]
+                and all(str(old["citation"].get(field)) == str(item["citation"][field])
+                        for field in ("doc", "section", "page"))):
+            evidence_ids.add(item["id"])
+            for field in ("entities", "related_entities", "tags", "topic"):
+                item[field] = old[field]
+    return evidence_ids
 
 
 def _build_response(
@@ -544,21 +647,50 @@ def _build_response(
     }
 
 
-def retrieve(query: str, target_grade: str | None = None) -> dict:
+def retrieve(query: str, target_grade: str | None = None, *,
+             textbook_id: str | None = None, chapter_id: str | None = None,
+             on_progress=None, previous_question: str | None = None) -> dict:
     """
     大组长总控台：混合检索的总编排器。
     不管底层逻辑以后怎么换，这里的 5 步固定流程（实体->向量->图谱->融合->组装）作为工程契约，绝对不能破！
     """
-    query_text = (query or "").strip()
+    original_query = (query or "").strip()
+    query_text = resolve_followup(original_query, previous_question, MOCK_ENTITY_MAP)
+    if query_text is None:
+        response = _build_response(
+            original_query, [], [], [], [],
+            final_decision={"status": "blocked", "can_output": False, "review_required": True,
+                            "reason": CLARIFICATION},
+            display_route=build_display_route("", [], target_grade=target_grade),
+        )
+        return {**response, "clarification": CLARIFICATION}
     mode = _resolve_mode()
+    pg_profile = postgres_enabled()
+    rrf_profile = pg_profile or (mode == LOCAL_MODE and os.getenv("DACHUANG_RETRIEVAL_PROFILE") == "rrf")
 
-    if mode in {MOCK_MODE, LOCAL_MODE}:
+    started = perf_counter()
+    profile = "postgres" if pg_profile else "rrf" if rrf_profile else mode
+    record_audit_event("retrieval_start", profile=profile)
+    if on_progress is not None:
+        on_progress("retrieval")
+    if pg_profile:
+        corpus, pg_hits = search_textbooks(query_text, textbook_id, chapter_id, VECTOR_TOP_K)
+        evidence_ids = _attach_existing_graph_metadata(corpus)
+        query_entities = extract_query_entities(query_text, corpus)
+        graph_hits = retrieve_graph(query_entities, corpus=corpus, graph_evidence_ids=evidence_ids)
+        vector_hits, hybrid_hits = retrieve_rrf(query_text, query_entities, graph_hits, corpus,
+                                               postgres_hits=pg_hits)
+    elif mode in {MOCK_MODE, LOCAL_MODE}:
         # 标准双路召回流水线：
         knowledge_base = _load_demo_knowledge_base()
+        record_corpus_version(knowledge_base)
         query_entities = extract_query_entities(query_text)
-        vector_hits = retrieve_vector(query_text, query_entities)
         graph_hits = retrieve_graph(query_entities)
-        hybrid_hits = fuse_results(vector_hits, graph_hits, knowledge_base)
+        if rrf_profile:
+            vector_hits, hybrid_hits = retrieve_rrf(query_text, query_entities, graph_hits, knowledge_base)
+        else:
+            vector_hits = retrieve_vector(query_text, query_entities)
+            hybrid_hits = fuse_results(vector_hits, graph_hits, knowledge_base)
     else:
         query_entities = []
         vector_hits, graph_hits, hybrid_hits = [], [], []
@@ -568,34 +700,35 @@ def retrieve(query: str, target_grade: str | None = None) -> dict:
         query_entities,
         target_grade=target_grade,
     )
+    scoped_request = pg_profile and bool(textbook_id or chapter_id)
+    if scoped_request:
+        # Static display assets have no verified mapping to the selected database scope.
+        display_route.update(presentation_mode=MODE_EVIDENCE_CARDS, timeline_ids=[],
+                             landmark_ids=[], narrative_character=None)
 
-    generated = generate_answer(
-        query_text, hybrid_hits,
-        target_grade=display_route["target_grade"], focus_entities=query_entities,
+    # Keep retrieval diagnostics, but don't generate from unrelated nearest neighbors.
+    missing_terms = rrf_profile and missing_named_terms(query_text, hybrid_hits)
+    missing_scoped_topic = scoped_request and any(
+        term in query_text and not any(term in hit["title"] or term in hit["text"] for hit in hybrid_hits)
+        for term in QUERY_SECTION_TERMS
     )
-    source_check = check_answer_sources(
-        generated["answer"],
-        generated["citations_used"],
+    answer_hits = [] if missing_terms or missing_scoped_topic else hybrid_hits
+    record_audit_event(
+        "retrieval_complete", duration_ms=round((perf_counter() - started) * 1000, 3),
+        vector_ids=[hit["id"] for hit in vector_hits],
+        graph_ids=[hit["id"] for hit in graph_hits],
+        candidate_ids=[hit["id"] for hit in hybrid_hits],
+        route_ranks={hit["id"]: hit["route_ranks"] for hit in hybrid_hits if "route_ranks" in hit},
+        generation_candidate_ids=[hit["id"] for hit in answer_hits],
+        missing_named_terms=bool(missing_terms), missing_scoped_topic=bool(missing_scoped_topic),
     )
-    if generated.get("evidence_scope") == "retrieved_evidence":
-        source_check["evidence_scope"] = "retrieved_evidence"
-    policy_check = check_policy_risk(
-        generated["answer"],
-        generated["citations_used"],
-        source_check,
-        evidence_gaps=generated.get("evidence_gaps"),
+    generated, source_check, policy_check, agent_trace, final_decision = run_answer_workflow(
+        query_text, answer_hits, hybrid_hits, query_entities, display_route,
+        pg_profile=pg_profile, rrf_profile=rrf_profile, on_progress=on_progress,
+        generate_answer=generate_answer,
     )
-    agent_trace = build_agent_trace(
-        query_entities=query_entities,
-        hybrid_hits=hybrid_hits,
-        generated=generated,
-        source_check=source_check,
-        policy_check=policy_check,
-    )
-    final_decision = build_final_decision(source_check, policy_check)
-
-    return _build_response(
-        query=query_text,
+    response = _build_response(
+        query=original_query,
         query_entities=query_entities,
         vector_hits=vector_hits,
         graph_hits=graph_hits,
@@ -607,3 +740,6 @@ def retrieve(query: str, target_grade: str | None = None) -> dict:
         final_decision=final_decision,
         display_route=display_route,
     )
+    if original_query != query_text:
+        response["effective_query"] = query_text
+    return response

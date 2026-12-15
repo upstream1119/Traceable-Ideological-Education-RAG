@@ -101,6 +101,11 @@ export function validateRetrieveResponse(input: unknown): BoundaryResult {
     );
   }
 
+  if ((input.effective_query !== undefined && typeof input.effective_query !== "string")
+      || (input.clarification !== undefined && typeof input.clarification !== "string")) {
+    return contractFailure("invalid_conversation_context", "追问响应格式异常。");
+  }
+
   if (!isRecord(input.final_decision)) {
     return contractFailure(
       "missing_final_decision",
@@ -132,6 +137,10 @@ export function validateRetrieveResponse(input: unknown): BoundaryResult {
 
   const expectedCanOutput = finalDecisionStatus === "approved";
   const expectedReviewRequired = finalDecisionStatus !== "approved";
+  if (input.clarification !== undefined &&
+      (finalDecisionStatus !== "blocked" || input.answer !== "")) {
+    return contractFailure("invalid_clarification_decision", "澄清响应必须阻止正式回答。");
+  }
   if (
     input.final_decision.can_output !== expectedCanOutput ||
     input.final_decision.review_required !== expectedReviewRequired
